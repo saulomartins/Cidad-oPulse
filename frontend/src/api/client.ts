@@ -3,6 +3,8 @@ import type {
   AwardOpportunity,
   ConnectorStatus,
   JobRun,
+  ManagementCitizenReview,
+  ManagementCitizenReviewsResponse,
   Mention,
   MonitoredSystem,
   NotificationLog,
@@ -249,6 +251,32 @@ export const api = {
     request<{ extracted: number; saved: number; crisis_signals: number }>(
       "/sentiment/fetch-post-comments",
       { method: "POST", body: JSON.stringify(payload) }
+    ),
+
+  // Management view of public store citizen reviews & official replies
+  listCitizenReviews: (params?: {
+    systemId?: number | null;
+    replied?: "all" | "pending" | "replied";
+    stars?: number | null;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.systemId) qs.set("system_id", String(params.systemId));
+    if (params?.replied && params.replied !== "all") qs.set("replied", params.replied);
+    if (params?.stars) qs.set("stars", String(params.stars));
+    const q = qs.toString();
+    return request<ManagementCitizenReviewsResponse>(`/sentiment/citizen-reviews${q ? `?${q}` : ""}`);
+  },
+  replyCitizenReview: (reviewId: number, payload: { reply: string; author?: string }) =>
+    request<ManagementCitizenReview>(`/sentiment/citizen-reviews/${reviewId}/reply`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteCitizenReviewReply: (reviewId: number) =>
+    request<void>(`/sentiment/citizen-reviews/${reviewId}/reply`, { method: "DELETE" }),
+  suggestCitizenReviewReply: (reviewId: number) =>
+    request<{ suggested_reply: string; generated_by: string }>(
+      `/sentiment/citizen-reviews/${reviewId}/suggest-reply`,
+      { method: "POST" }
     ),
 
   // Awards Radar

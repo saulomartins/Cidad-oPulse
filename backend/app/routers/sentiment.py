@@ -1,19 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import get_runtime_config
 from app.connectors.base import CollectedMention
 from app.connectors.social_paid import ApifySocialConnector
 from app.database import get_db
-from app.models import Mention, MonitoredSystem
+from app.models import CitizenReview, Mention, MonitoredSystem
 from app.schemas import (
     FetchPostCommentsRequest,
     ImportCommentsRequest,
@@ -26,6 +28,7 @@ from app.schemas import (
     SentimentTrendPoint,
     TemporalAnalysisOut,
 )
+from app.services.gemini_client import call_gemini_interaction
 from app.services.monitor_runner import ingest_collected_mentions, run_sentiment_scan
 from app.services.problem_analytics import build_problem_diagnostics
 from app.services.relevance import evaluate_mention_quality, evaluate_mention_relevance, strip_html
@@ -420,3 +423,155 @@ def delete_mention(mention_id: int, db: Session = Depends(get_db)):
         db.delete(obj)
         db.commit()
     return None
+
+
+# ============================================================
+# Management View for Public Store Citizen Reviews & Official Replies
+# ============================================================
+class AdminReplyRequest(BaseModel):
+    reply: str = Field(..., min_length=2, max_length=2000)
+    author: str = Field(default="Equipe Oficial", max_length=120)
+
+
+def _serialize_mgmt_review(
+    rev: CitizenReview,
+    sys_map: dict[int, tuple[str, str]],
+    include_email: bool = False,
+) -> dict:
+    sys_name, sys_slug = sys_map.get(rev.system_id, (f"Sistema #{rev.system_id}", ""))
+    return {
+        "id": rev.id,
+        "system_id": rev.system_id,
+        "system_name": sys_name,
+        "system_slug": sys_slug,
+        "author_name": rev.user.name if rev.user else "Cidadão",
+        "author_email": (rev.user.email if (include_email and rev.user) else ""),
+        "author_provider": rev.user.provider if rev.user else "local",
+        "stars": rev.stars,
+        "category": rev.category,
+        "comment": rev.comment,
+        "sentiment": rev.sentiment,
+        "sentiment_reason": rev.sentiment_reason,
+        "admin_reply": rev.admin_reply or "",
+        "admin_reply_author": rev.admin_reply_author or "",
+        "admin_replied_at": rev.admin_replied_at.isoformat() if rev.admin_replied_at else None,
+        "created_at": rev.created_at.isoformat() if rev.created_at else None,
+        "updated_at": rev.updated_at.isoformat() if rev.updated_at else None,
+    }
+
+
+@router.get("/citizen-reviews")
+def list_management_citizen_reviews(
+    request: Request,
+    system_id: int | None = Query(default=None),
+    replied: str | None = Query(default=None, pattern="^(all|pending|replied)$"),
+    stars: int | None = Query(default=None, ge=1, le=5),
+    db: Session = Depends(get_db),
+):
+    q = db.query(CitizenReview)
+    if system_id is not None:
+        q = q.filter(CitizenReview.system_id == system_id)
+    all_rows = q.order_by(CitizenReview.updated_at.desc()).all()
+
+    total = len(all_rows)
+    replied_count = sum(1 for r in all_rows if (r.admin_reply or "").strip())
+    pending_count = total - replied_count
+    avg_stars = round(sum(r.stars for r in all_rows) / total, 1) if total else 0.0
+
+    filtered = all_rows
+    if replied == "pending":
+        filtered = [r for r in filtered if not (r.admin_reply or "").strip()]
+    elif replied == "replied":
+        filtered = [r for r in filtered if (r.admin_reply or "").strip()]
+    if stars is not None:
+        filtered = [r for r in filtered if r.stars == stars]
+
+    sys_map = {s.id: (s.name, s.slug) for s in db.query(MonitoredSystem.id, MonitoredSystem.name, MonitoredSystem.slug).all()}
+    is_admin = getattr(request.state, "auth_role", "admin") == "admin"
+
+    return {
+        "total": total,
+        "pending_reply": pending_count,
+        "replied": replied_count,
+        "avg_stars": avg_stars,
+        "reviews": [_serialize_mgmt_review(r, sys_map, include_email=is_admin) for r in filtered],
+    }
+
+
+@router.post("/citizen-reviews/{review_id}/reply")
+def reply_citizen_review(
+    review_id: int,
+    payload: AdminReplyRequest,
+    db: Session = Depends(get_db),
+):
+    rev = db.query(CitizenReview).filter(CitizenReview.id == review_id).first()
+    if not rev:
+        raise HTTPException(status_code=404, detail="Avaliação não encontrada.")
+
+    rev.admin_reply = payload.reply.strip()
+    rev.admin_reply_author = (payload.author or "Equipe Oficial").strip()[:120]
+    rev.admin_replied_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(rev)
+
+    sys_map = {s.id: (s.name, s.slug) for s in db.query(MonitoredSystem.id, MonitoredSystem.name, MonitoredSystem.slug).all()}
+    return _serialize_mgmt_review(rev, sys_map, include_email=True)
+
+
+@router.delete("/citizen-reviews/{review_id}/reply", status_code=204)
+def delete_citizen_review_reply(review_id: int, db: Session = Depends(get_db)):
+    rev = db.query(CitizenReview).filter(CitizenReview.id == review_id).first()
+    if not rev:
+        raise HTTPException(status_code=404, detail="Avaliação não encontrada.")
+    rev.admin_reply = ""
+    rev.admin_reply_author = ""
+    rev.admin_replied_at = None
+    db.commit()
+    return None
+
+
+@router.post("/citizen-reviews/{review_id}/suggest-reply")
+async def suggest_citizen_review_reply(review_id: int, db: Session = Depends(get_db)):
+    rev = db.query(CitizenReview).filter(CitizenReview.id == review_id).first()
+    if not rev:
+        raise HTTPException(status_code=404, detail="Avaliação não encontrada.")
+    sys_obj = db.query(MonitoredSystem).filter(MonitoredSystem.id == rev.system_id).first()
+    sys_name = sys_obj.name if sys_obj else "nosso sistema"
+    author_first = (rev.user.name.split()[0] if (rev.user and rev.user.name) else "cidadão")
+
+    runtime_config = get_runtime_config(db)
+    api_key = runtime_config.get("gemini_api_key", "")
+    model = runtime_config.get("gemini_model", "gemini-3.5-flash-lite")
+
+    if api_key:
+        prompt = f"""Escreva uma resposta oficial curta, educada, empática e institucional em português do Brasil (2 a 4 frases, sem inventar prazos ou dados falsos) para a avaliação abaixo recebida na loja pública do sistema "{sys_name}".
+
+Autor: {author_first}
+Nota dada: {rev.stars} de 5 estrelas
+Categoria: {rev.category}
+Comentário do usuário: "{rev.comment}"
+
+Retorne APENAS o texto da resposta oficial pronta para publicação (sem aspas em volta e sem markdown)."""
+        text_out, _, err = await asyncio.to_thread(
+            call_gemini_interaction,
+            api_key,
+            prompt,
+            model,
+            False,
+            "Você é o responsável pelo atendimento oficial ao cidadão de sistemas públicos digitais. Seja respeitoso, claro e objetivo.",
+        )
+        if not err and text_out and len(text_out.strip()) >= 15:
+            return {"suggested_reply": text_out.strip()[:1200], "generated_by": model}
+
+    # Clean deterministic fallback
+    if rev.stars >= 4:
+        fallback = (
+            f"Olá, {author_first}! Muito obrigado pela sua avaliação de {rev.stars} estrelas sobre o {sys_name}. "
+            f"Ficamos felizes em saber que a ferramenta está ajudando no seu dia a dia e seguimos trabalhando para evoluir cada vez mais."
+        )
+    else:
+        fallback = (
+            f"Olá, {author_first}! Agradecemos por compartilhar seu relato sobre o {sys_name}. "
+            f"Sua observação já foi registrada pela nossa equipe técnica para análise e priorização de melhorias no atendimento."
+        )
+    return {"suggested_reply": fallback, "generated_by": "modelo_padrao"}

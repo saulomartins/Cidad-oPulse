@@ -744,7 +744,44 @@ def test_public_citizen_store_reviews_feed_sentiment_and_isolate_admin(client: T
     assert g_cit.json()["user"]["provider"] == "google"
     assert client.get("/api/systems", headers={"Authorization": f"Bearer {g_cit.json()['token']}"}).status_code == 401
 
-    # 5. Citizen deletes their own review -> synced mention is also removed cleanly
+    # 5. Admin sees the review in management view & publishes an official reply (visible on /avaliar!)
+    mgmt_list = client.get(f"/api/sentiment/citizen-reviews?system_id={target_sys['id']}", headers=admin_headers)
+    assert mgmt_list.status_code == 200
+    assert mgmt_list.json()["pending_reply"] >= 1
+
+    # Non-admin guest token MUST NOT be allowed to reply (403)
+    guest_tok_resp = client.post(
+        "/api/auth/tokens",
+        json={"label": "Leitor", "role": "viewer", "custom_token": "LEITOR2026"},
+        headers=admin_headers,
+    )
+    assert guest_tok_resp.status_code == 201
+    guest_headers = {"Authorization": "Bearer LEITOR2026"}
+    assert client.get("/api/sentiment/citizen-reviews", headers=guest_headers).status_code == 200
+    assert (
+        client.post(
+            f"/api/sentiment/citizen-reviews/{rev_data['id']}/reply",
+            json={"reply": "Tentativa indevida"},
+            headers=guest_headers,
+        ).status_code
+        == 403
+    )
+    client.delete(f"/api/auth/tokens/{guest_tok_resp.json()['id']}", headers=admin_headers)
+
+    # Admin publishes official reply -> appears immediately on public store detail!
+    rep = client.post(
+        f"/api/sentiment/citizen-reviews/{rev_data['id']}/reply",
+        json={"reply": "Olá Maria! Já estamos corrigindo a instabilidade no login.", "author": "Equipe SEE-MG"},
+        headers=admin_headers,
+    )
+    assert rep.status_code == 200
+    assert rep.json()["admin_reply"] == "Olá Maria! Já estamos corrigindo a instabilidade no login."
+    assert rep.json()["admin_reply_author"] == "Equipe SEE-MG"
+
+    detail_with_reply = client.get(f"/api/public/systems/{target_sys['slug']}", headers=cit_headers).json()
+    assert detail_with_reply["my_review"]["admin_reply"] == "Olá Maria! Já estamos corrigindo a instabilidade no login."
+
+    # 6. Citizen deletes their own review -> synced mention is also removed cleanly
     assert client.delete(f"/api/public/reviews/{rev_data['id']}", headers=cit_headers).status_code == 204
     mentions_after = client.get(f"/api/sentiment/mentions?system_id={target_sys['id']}", headers=admin_headers).json()
     assert not any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in mentions_after)

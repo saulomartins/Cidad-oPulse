@@ -33,6 +33,9 @@ export interface PublicReviewItem {
   comment: string;
   sentiment: "positivo" | "neutro" | "negativo" | string;
   sentiment_reason: string;
+  admin_reply: string;
+  admin_reply_author: string;
+  admin_replied_at: string | null;
   is_mine: boolean;
   created_at: string | null;
   updated_at: string | null;

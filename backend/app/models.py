@@ -272,6 +272,9 @@ class CitizenReview(Base):
     comment: Mapped[str] = mapped_column(Text, nullable=False)
     sentiment: Mapped[str] = mapped_column(String(20), nullable=False, default="neutro")
     sentiment_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    admin_reply: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    admin_reply_author: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    admin_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

@@ -19,7 +19,15 @@ import {
 } from "lucide-react";
 import type { AppSettings, MonitoredSystem } from "../types";
 
-export type NavTab = "dashboard" | "systems" | "sentiment" | "temporal" | "problems" | "awards" | "settings";
+export type NavTab =
+  | "dashboard"
+  | "systems"
+  | "sentiment"
+  | "reviews"
+  | "temporal"
+  | "problems"
+  | "awards"
+  | "settings";
 
 interface Props {
   activeTab: NavTab;
@@ -39,6 +47,7 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard; badg
   { id: "dashboard", label: "Visão Geral", icon: LayoutDashboard },
   { id: "systems", label: "Sistemas Monitorados", icon: Layers },
   { id: "sentiment", label: "Monitor de Sentimento", icon: Activity },
+  { id: "reviews", label: "Avaliações da Loja", icon: Store, badge: "Responder" },
   { id: "temporal", label: "Análise Temporal", icon: TrendingUp, badge: "7d–1a" },
   { id: "problems", label: "Diagnóstico de Dores", icon: AlertOctagon, badge: "IG/FB" },
   { id: "awards", label: "Radar Mundial de Prêmios", icon: Award, badge: "Semanal" },

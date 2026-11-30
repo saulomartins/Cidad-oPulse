@@ -792,6 +792,25 @@ export function PublicStorePage() {
                         <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-800">
                           {rev.comment}
                         </p>
+
+                        {rev.admin_reply && (
+                          <div className="mt-3.5 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="inline-flex items-center gap-1.5 font-bold text-indigo-900">
+                                <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
+                                Resposta Oficial • {rev.admin_reply_author || "Equipe Oficial"}
+                              </span>
+                              {rev.admin_replied_at && (
+                                <span className="text-[11px] text-indigo-700/80">
+                                  {new Date(rev.admin_replied_at).toLocaleDateString("pt-BR")}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-slate-800">
+                              {rev.admin_reply}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

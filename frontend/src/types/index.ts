@@ -325,3 +325,31 @@ export interface ProjectStarRating {
   analyzed_by: string;
   updated_at: string;
 }
+
+export interface ManagementCitizenReview {
+  id: number;
+  system_id: number;
+  system_name: string;
+  system_slug: string;
+  author_name: string;
+  author_email: string;
+  author_provider: string;
+  stars: number;
+  category: string;
+  comment: string;
+  sentiment: SentimentType;
+  sentiment_reason: string;
+  admin_reply: string;
+  admin_reply_author: string;
+  admin_replied_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ManagementCitizenReviewsResponse {
+  total: number;
+  pending_reply: number;
+  replied: number;
+  avg_stars: number;
+  reviews: ManagementCitizenReview[];
+}

@@ -10,6 +10,7 @@ import { ProblemDiagnosticsPage } from "./pages/ProblemDiagnosticsPage";
 import { AwardsPage } from "./pages/AwardsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { PublicStorePage } from "./pages/PublicStorePage";
+import { CitizenReviewsPage } from "./pages/CitizenReviewsPage";
 import type {
   AppSettings,
   AwardOpportunity,
@@ -435,6 +436,15 @@ function ManagementApp() {
           onScan={(id) => handleRunSentiment(id)}
           onCleanupIrrelevant={(id) => handleCleanupIrrelevant(id)}
           onDeleteMention={handleDeleteMention}
+        />
+      )}
+
+      {activeTab === "reviews" && (
+        <CitizenReviewsPage
+          systems={systems}
+          initialSystemId={focusedSystemId}
+          isAdmin={authRole === "admin"}
+          onToast={(msg) => showToast(msg)}
         />
       )}
 
