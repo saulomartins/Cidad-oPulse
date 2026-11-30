@@ -15,6 +15,7 @@ class SystemBase(BaseModel):
     keywords: list[str] = Field(default_factory=list, description="Palavras-chave, hashtags, arrobas ou nomes alternativos")
     social_profiles: list[str] = Field(default_factory=list, description="Perfis públicos ou páginas IG/FB monitoradas (ex: @educacaomg, https://facebook.com/...)")
     stage: Literal["iniciativa", "producao"] = "iniciativa"
+    access_scope: Literal["externo", "interno"] = "externo"
     uses_ai: Literal["com_ia", "sem_ia", "hibrido"] = "sem_ia"
     ai_details: str = ""
     citizen_area: str = "Serviços Públicos Digitais"
@@ -40,6 +41,7 @@ class SystemUpdate(BaseModel):
     keywords: list[str] | None = None
     social_profiles: list[str] | None = None
     stage: Literal["iniciativa", "producao"] | None = None
+    access_scope: Literal["externo", "interno"] | None = None
     uses_ai: Literal["com_ia", "sem_ia", "hibrido"] | None = None
     ai_details: str | None = None
     citizen_area: str | None = None
@@ -390,6 +392,7 @@ class ProjectStarRatingOut(BaseModel):
     source_scope: Literal["external", "store", "all"] = "external"
     system_id: int
     system_name: str
+    access_scope: Literal["externo", "interno"] = "externo"
     citizen_area: str
     stars: float
     rating_label: str

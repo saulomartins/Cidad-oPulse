@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Activity,
   Award,
+  Building2,
   Check,
   Copy,
   Cpu,
@@ -128,6 +129,28 @@ export function SystemsPage({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-lg font-bold text-slate-900">{sys.name}</h3>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          sys.access_scope === "interno"
+                            ? "border border-violet-200 bg-violet-50 text-violet-800"
+                            : "border border-sky-200 bg-sky-50 text-sky-800"
+                        }`}
+                        title={
+                          sys.access_scope === "interno"
+                            ? "Uso Interno do Órgão — acesso na loja /avaliar exclusivo via SEG.ID"
+                            : "Uso Externo ao Órgão — acesso na loja /avaliar via Google (Gmail), Apple ou conta cadastrada"
+                        }
+                      >
+                        {sys.access_scope === "interno" ? (
+                          <>
+                            <Building2 className="h-3 w-3" /> Uso Interno (SEG.ID)
+                          </>
+                        ) : (
+                          <>
+                            <Globe className="h-3 w-3" /> Uso Externo (Cidadão)
+                          </>
+                        )}
+                      </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                           sys.stage === "producao"

@@ -30,6 +30,9 @@ def _get_public_oauth_config(db: Session) -> dict[str, str]:
     cfg = {
         "google_client_id": (os.getenv("GOOGLE_CLIENT_ID") or env_settings.google_client_id or "").strip(),
         "apple_client_id": (os.getenv("APPLE_CLIENT_ID") or env_settings.apple_client_id or "").strip(),
+        "segid_issuer_url": (os.getenv("SEGID_ISSUER_URL") or env_settings.segid_issuer_url or "").strip(),
+        "segid_client_id": (os.getenv("SEGID_CLIENT_ID") or env_settings.segid_client_id or "").strip(),
+        "segid_allowed_domains": (os.getenv("SEGID_ALLOWED_DOMAINS") or env_settings.segid_allowed_domains or "").strip(),
         "app_password": (os.getenv("APP_PASSWORD") or env_settings.app_password or "").strip(),
     }
     rows = db.query(AppSetting).filter(AppSetting.key.in_(list(cfg.keys()))).all()
@@ -37,6 +40,37 @@ def _get_public_oauth_config(db: Session) -> dict[str, str]:
         if not cfg[r.key] and (r.value or "").strip():
             cfg[r.key] = r.value.strip()
     return cfg
+
+
+def _is_segid_user(user: CitizenUser | None) -> bool:
+    return bool(user is not None and (user.provider or "").lower() == "segid")
+
+
+def _can_review_system(user: CitizenUser | None, sys_obj: MonitoredSystem) -> tuple[bool, str]:
+    """Enforce strict store access rules:
+    - 'interno' systems (uso interno do órgão) -> ONLY users logged in via SEG.ID
+    - 'externo' systems (uso externo / cidadão) -> users logged in via Google (Gmail), Apple or Conta Cadastrada
+    """
+    scope = (getattr(sys_obj, "access_scope", "externo") or "externo").lower()
+    if scope == "interno":
+        if _is_segid_user(user):
+            return True, ""
+        return (
+            False,
+            "Este é um sistema de uso interno do órgão. Faça login com sua conta institucional SEG.ID para acessar e avaliar.",
+        )
+    # externo
+    if user is None:
+        return (
+            False,
+            "Faça login com Google (Gmail), Apple ou sua conta cadastrada para avaliar este sistema externo.",
+        )
+    if _is_segid_user(user):
+        return (
+            False,
+            "Sua sessão SEG.ID dá acesso exclusivo aos sistemas internos do órgão. Para avaliar sistemas externos ao cidadão, entre com Google (Gmail), Apple ou conta cadastrada.",
+        )
+    return True, ""
 
 
 def _citizen_signing_secret(db: Session) -> str:
@@ -138,12 +172,21 @@ def _serialize_review(rev: CitizenReview, current_user_id: int | None = None) ->
     }
 
 
-def _compute_public_system_stats(db: Session, sys_obj: MonitoredSystem) -> dict[str, Any]:
+def _compute_public_system_stats(
+    db: Session,
+    sys_obj: MonitoredSystem,
+    current_user: CitizenUser | None = None,
+) -> dict[str, Any]:
     """Compute public storefront star average & 5..1 distribution PURELY from direct CitizenReview entries.
 
     Kept strictly separated from external social media / press mentions to prevent cross-contamination
     between active storefront users and organic external public perception.
     """
+    access_scope = (getattr(sys_obj, "access_scope", "externo") or "externo").lower()
+    is_segid = _is_segid_user(current_user)
+    locked = (access_scope == "interno" and not is_segid) or (access_scope == "externo" and is_segid)
+    can_review, lock_reason = _can_review_system(current_user, sys_obj)
+
     reviews = (
         db.query(CitizenReview)
         .filter(CitizenReview.system_id == sys_obj.id)
@@ -179,13 +222,17 @@ def _compute_public_system_stats(db: Session, sys_obj: MonitoredSystem) -> dict[
         "name": sys_obj.name,
         "slug": sys_obj.slug,
         "description": sys_obj.description,
+        "access_scope": access_scope,
+        "locked": locked,
+        "can_review": can_review,
+        "lock_reason": lock_reason if locked else "",
         "citizen_area": sys_obj.citizen_area,
         "organization_type": sys_obj.organization_type,
         "state_uf": sys_obj.state_uf,
         "municipality": sys_obj.municipality,
         "stage": sys_obj.stage,
         "uses_ai": sys_obj.uses_ai,
-        "urls": urls[:4],
+        "urls": [] if (access_scope == "interno" and not is_segid) else urls[:4],
         "stars": avg_stars,
         "rating_label": _label_from_stars(avg_stars, total_reviews),
         "total_evaluations": total_reviews,
@@ -207,12 +254,17 @@ def _invalidate_star_cache_for_system(system_id: int) -> None:
 @router.get("/config")
 def get_public_store_config(db: Session = Depends(get_db)):
     cfg = _get_public_oauth_config(db)
+    segid_oidc = bool(cfg["segid_issuer_url"] and cfg["segid_client_id"])
     return {
         "app_name": env_settings.app_name,
         "google_enabled": bool(cfg["google_client_id"]),
         "google_client_id": cfg["google_client_id"],
         "apple_enabled": bool(cfg["apple_client_id"]),
         "apple_client_id": cfg["apple_client_id"],
+        "segid_enabled": True,
+        "segid_mode": "oidc" if segid_oidc else "homologacao",
+        "segid_issuer_url": cfg["segid_issuer_url"],
+        "segid_allowed_domains": cfg["segid_allowed_domains"],
     }
 
 
@@ -230,6 +282,13 @@ class CitizenLoginRequest(BaseModel):
 class CitizenOAuthRequest(BaseModel):
     credential: str
     name: str | None = None
+
+
+class SegIdAuthRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=180, description="E-mail institucional ou matrícula/MASP SEG.ID")
+    password: str = Field(..., min_length=4, max_length=120)
+    name: str | None = Field(default=None, max_length=120)
+    mode: str = Field(default="login", pattern="^(login|register)$")
 
 
 @router.post("/auth/register", status_code=201)
@@ -383,6 +442,67 @@ async def login_citizen_apple(payload: CitizenOAuthRequest, db: Session = Depend
     return {"user": _serialize_citizen(user), "token": token}
 
 
+@router.post("/auth/segid")
+def login_citizen_segid(payload: SegIdAuthRequest, db: Session = Depends(get_db)):
+    """Authenticate internal corporate/agency users via SEG.ID (ready for OIDC SSO, active in homologation mode)."""
+    cfg = _get_public_oauth_config(db)
+    raw_id = payload.identifier.strip().lower()
+    # Accept corporate email OR MASP/matrícula (normalized into @seg.id internal identity)
+    if "@" in raw_id:
+        email = raw_id
+    else:
+        clean_mat = "".join(ch for ch in raw_id if ch.isalnum() or ch in {".", "-", "_"})
+        if len(clean_mat) < 3:
+            raise HTTPException(status_code=400, detail="Informe um e-mail institucional ou matrícula/MASP válido do SEG.ID.")
+        email = f"{clean_mat}@seg.id"
+
+    allowed_domains_raw = cfg.get("segid_allowed_domains", "")
+    if allowed_domains_raw and "@" in raw_id:
+        allowed = [d.strip().lower().lstrip("@") for d in allowed_domains_raw.split(",") if d.strip()]
+        domain = email.split("@", 1)[-1]
+        if allowed and domain not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Domínio institucional não autorizado para SEG.ID. Permitidos: {', '.join(allowed)}.",
+            )
+
+    existing = db.query(CitizenUser).filter(CitizenUser.email == email).first()
+    if payload.mode == "register":
+        if existing:
+            if existing.provider != "segid":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Este e-mail já pertence a uma conta externa (cidadão). Use um e-mail corporativo ou matrícula SEG.ID.",
+                )
+            raise HTTPException(status_code=409, detail="Esta conta SEG.ID já existe. Use a aba 'Entrar com SEG.ID'.")
+        display_name = (payload.name or email.split("@")[0]).strip()[:150]
+        if len(display_name) < 2:
+            raise HTTPException(status_code=400, detail="Informe seu nome completo para o primeiro acesso SEG.ID.")
+        user = CitizenUser(
+            email=email,
+            name=display_name,
+            provider="segid",
+            provider_sub=f"segid:{email}",
+            password_hash=_hash_password(payload.password),
+            last_login_at=datetime.now(timezone.utc),
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    else:
+        if not existing or existing.provider != "segid" or not _verify_password(payload.password, existing.password_hash):
+            raise HTTPException(
+                status_code=401,
+                detail="Credenciais SEG.ID inválidas. Se for seu primeiro acesso em homologação, clique em 'Primeiro acesso SEG.ID'.",
+            )
+        existing.last_login_at = datetime.now(timezone.utc)
+        db.commit()
+        user = existing
+
+    token = _sign_citizen_token(user, _citizen_signing_secret(db))
+    return {"user": _serialize_citizen(user), "token": token}
+
+
 @router.get("/auth/me")
 def get_citizen_me(request: Request, db: Session = Depends(get_db)):
     user = _get_current_citizen(request, db)
@@ -393,14 +513,15 @@ def get_citizen_me(request: Request, db: Session = Depends(get_db)):
 # Public Storefront Catalog & Citizen Review Submission
 # ============================================================
 @router.get("/systems")
-def list_public_systems(db: Session = Depends(get_db)):
+def list_public_systems(request: Request, db: Session = Depends(get_db)):
+    current_user = _get_current_citizen(request, db)
     systems = (
         db.query(MonitoredSystem)
         .filter(MonitoredSystem.is_active == True)  # noqa: E712
         .order_by(MonitoredSystem.id.asc())
         .all()
     )
-    return [_compute_public_system_stats(db, s) for s in systems]
+    return [_compute_public_system_stats(db, s, current_user=current_user) for s in systems]
 
 
 @router.get("/systems/{slug_or_id}")
@@ -424,14 +545,19 @@ def get_public_system_detail(slug_or_id: str, request: Request, db: Session = De
     current_user = _get_current_citizen(request, db)
     current_uid = current_user.id if current_user else None
 
+    data = _compute_public_system_stats(db, sys_obj, current_user=current_user)
+    # Protect internal corporate reviews: hide reviews unless authenticated via SEG.ID!
+    if data["access_scope"] == "interno" and not _is_segid_user(current_user):
+        data["reviews"] = []
+        data["my_review"] = None
+        return data
+
     reviews = (
         db.query(CitizenReview)
         .filter(CitizenReview.system_id == sys_obj.id)
         .order_by(CitizenReview.updated_at.desc())
         .all()
     )
-
-    data = _compute_public_system_stats(db, sys_obj)
     data["reviews"] = [_serialize_review(r, current_uid) for r in reviews]
     data["my_review"] = next((r for r in data["reviews"] if r["is_mine"]), None)
     return data
@@ -457,6 +583,10 @@ async def submit_citizen_review(
     )
     if not sys_obj:
         raise HTTPException(status_code=404, detail="Sistema não encontrado.")
+
+    allowed, reason = _can_review_system(user, sys_obj)
+    if not allowed:
+        raise HTTPException(status_code=403, detail=reason)
 
     comment_text = payload.comment.strip()
     stars = int(payload.stars)

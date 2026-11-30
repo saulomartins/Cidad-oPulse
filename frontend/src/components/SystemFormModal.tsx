@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { X, Globe, MapPin, Sparkles, Tag } from "lucide-react";
-import type { AiUsage, MonitoredSystem, SystemPayload, SystemStage } from "../types";
+import { Building2, X, Globe, MapPin, ShieldCheck, Sparkles, Tag } from "lucide-react";
+import type { AiUsage, MonitoredSystem, SystemAccessScope, SystemPayload, SystemStage } from "../types";
 
 interface Props {
   initial?: MonitoredSystem | null;
@@ -69,6 +69,7 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
   const [keywordsText, setKeywordsText] = useState((initial?.keywords ?? []).join(", "));
   const [socialProfilesText, setSocialProfilesText] = useState((initial?.social_profiles ?? []).join(", "));
   const [stage, setStage] = useState<SystemStage>(initial?.stage ?? "iniciativa");
+  const [accessScope, setAccessScope] = useState<SystemAccessScope>(initial?.access_scope ?? "externo");
   const [usesAi, setUsesAi] = useState<AiUsage>(initial?.uses_ai ?? "sem_ia");
   const [aiDetails, setAiDetails] = useState(initial?.ai_details ?? "");
   const [citizenArea, setCitizenArea] = useState(initial?.citizen_area ?? CITIZEN_AREAS[0]);
@@ -110,6 +111,7 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
         keywords,
         social_profiles,
         stage,
+        access_scope: accessScope,
         uses_ai: usesAi,
         ai_details: aiDetails,
         citizen_area: citizenArea,
@@ -184,6 +186,51 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
                 placeholder="Descreva claramente qual problema do cidadão o software resolve, funcionalidades principais e diferenciais (usado pelo Radar Mundial de Prêmios)."
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
               />
+            </div>
+
+            {/* External vs Internal (SEG.ID) Usage Classification */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <label className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <ShieldCheck className="h-4 w-4 text-indigo-600" />
+                Tipo de Uso do Sistema (define o controle de acesso na Loja /avaliar) *
+              </label>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setAccessScope("externo")}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                    accessScope === "externo"
+                      ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <Globe className={`mt-0.5 h-4 w-4 shrink-0 ${accessScope === "externo" ? "text-indigo-600" : "text-slate-400"}`} />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Uso Externo ao Órgão (Cidadão)</div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                      Acessado na loja /avaliar por usuários com conta Google (Gmail), Apple ou cadastro próprio.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccessScope("interno")}
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                    accessScope === "interno"
+                      ? "border-violet-600 bg-violet-50 ring-2 ring-violet-200"
+                      : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <Building2 className={`mt-0.5 h-4 w-4 shrink-0 ${accessScope === "interno" ? "text-violet-700" : "text-slate-400"}`} />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Uso Interno do Órgão (SEG.ID)</div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                      Restrito na loja /avaliar a servidores/colaboradores autenticados via segurança corporativa SEG.ID.
+                    </p>
+                  </div>
+                </button>
+              </div>
             </div>
           </div>
 

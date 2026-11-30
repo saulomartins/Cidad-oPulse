@@ -367,7 +367,18 @@ export function DashboardPage({
                   className="grid items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 md:grid-cols-12"
                 >
                   <div className="md:col-span-3">
-                    <div className="text-sm font-bold text-slate-900">{sys.name}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-bold text-slate-900">{sys.name}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          sys.access_scope === "interno"
+                            ? "bg-violet-100 text-violet-800"
+                            : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {sys.access_scope === "interno" ? "Interno • SEG.ID" : "Externo • Cidadão"}
+                      </span>
+                    </div>
                     <div className="text-[11px] text-slate-500">{sys.citizen_area}</div>
                   </div>
 

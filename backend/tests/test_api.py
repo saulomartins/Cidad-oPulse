@@ -850,6 +850,81 @@ def test_public_citizen_store_reviews_feed_sentiment_and_isolate_admin(client: T
     ).json()
     assert not any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in mentions_after)
 
+    # 7. External (Gmail/Apple/Local) vs Internal (SEG.ID) access control on /avaliar
+    int_sys_resp = client.post(
+        "/api/systems",
+        json={
+            "name": "Portal Interno RH Corporativo",
+            "description": "Sistema de uso interno do órgão para servidores.",
+            "access_scope": "interno",
+            "stage": "producao",
+            "uses_ai": "sem_ia",
+            "citizen_area": "Serviços Públicos Digitais",
+        },
+        headers=admin_headers,
+    )
+    assert int_sys_resp.status_code == 201
+    int_sys = int_sys_resp.json()
+    assert int_sys["access_scope"] == "interno"
+
+    # External citizen MUST see internal system as locked and receive 403 on review attempt
+    int_detail_for_citizen = client.get(f"/api/public/systems/{int_sys['slug']}", headers=cit_headers).json()
+    assert int_detail_for_citizen["access_scope"] == "interno"
+    assert int_detail_for_citizen["locked"] is True
+    assert int_detail_for_citizen["can_review"] is False
+    assert (
+        client.post(
+            f"/api/public/systems/{int_sys['id']}/reviews",
+            json={"stars": 4, "category": "geral", "comment": "Tentativa de cidadão externo em sistema interno."},
+            headers=cit_headers,
+        ).status_code
+        == 403
+    )
+
+    # SEG.ID user registers & logs in -> unlocks internal system and posts review; blocked (403) on external system!
+    seg_reg = client.post(
+        "/api/public/auth/segid",
+        json={
+            "identifier": "servidor.interno@prodemge.gov.br",
+            "name": "Carlos Servidor",
+            "password": "segidpassword123",
+            "mode": "register",
+        },
+    )
+    assert seg_reg.status_code == 200
+    assert seg_reg.json()["user"]["provider"] == "segid"
+    seg_headers = {"Authorization": f"Bearer {seg_reg.json()['token']}"}
+
+    int_detail_for_segid = client.get(f"/api/public/systems/{int_sys['slug']}", headers=seg_headers).json()
+    assert int_detail_for_segid["locked"] is False
+    assert int_detail_for_segid["can_review"] is True
+
+    seg_rev = client.post(
+        f"/api/public/systems/{int_sys['id']}/reviews",
+        json={"stars": 5, "category": "elogio", "comment": "Sistema interno muito rápido e prático no dia a dia do órgão."},
+        headers=seg_headers,
+    )
+    assert seg_rev.status_code == 201
+
+    # SEG.ID session MUST NOT review external-citizen system (403)
+    assert (
+        client.post(
+            f"/api/public/systems/{target_sys['id']}/reviews",
+            json={"stars": 5, "category": "geral", "comment": "Tentativa SEG.ID em sistema externo."},
+            headers=seg_headers,
+        ).status_code
+        == 403
+    )
+
+    # Management filter by access_scope=interno finds Carlos's review cleanly
+    mgmt_int = client.get("/api/sentiment/citizen-reviews?access_scope=interno", headers=admin_headers).json()
+    assert mgmt_int["total"] == 1
+    assert mgmt_int["reviews"][0]["author_provider"] == "segid"
+    assert mgmt_int["reviews"][0]["system_access_scope"] == "interno"
+
+    # Cleanup test internal system
+    assert client.delete(f"/api/systems/{int_sys['id']}", headers=admin_headers).status_code == 204
+
 
 
 

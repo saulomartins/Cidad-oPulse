@@ -455,15 +455,16 @@ class AdminReplyRequest(BaseModel):
 
 def _serialize_mgmt_review(
     rev: CitizenReview,
-    sys_map: dict[int, tuple[str, str]],
+    sys_map: dict[int, tuple[str, str, str]],
     include_email: bool = False,
 ) -> dict:
-    sys_name, sys_slug = sys_map.get(rev.system_id, (f"Sistema #{rev.system_id}", ""))
+    sys_name, sys_slug, sys_access_scope = sys_map.get(rev.system_id, (f"Sistema #{rev.system_id}", "", "externo"))
     return {
         "id": rev.id,
         "system_id": rev.system_id,
         "system_name": sys_name,
         "system_slug": sys_slug,
+        "system_access_scope": sys_access_scope,
         "author_name": rev.user.name if rev.user else "Cidadão",
         "author_email": (rev.user.email if (include_email and rev.user) else ""),
         "author_provider": rev.user.provider if rev.user else "local",
@@ -484,14 +485,23 @@ def _serialize_mgmt_review(
 def list_management_citizen_reviews(
     request: Request,
     system_id: int | None = Query(default=None),
+    access_scope: str | None = Query(default=None, pattern="^(all|externo|interno)$"),
     replied: str | None = Query(default=None, pattern="^(all|pending|replied)$"),
     stars: int | None = Query(default=None, ge=1, le=5),
     db: Session = Depends(get_db),
 ):
+    sys_map = {
+        s.id: (s.name, s.slug, getattr(s, "access_scope", "externo") or "externo")
+        for s in db.query(MonitoredSystem).all()
+    }
+
     q = db.query(CitizenReview)
     if system_id is not None:
         q = q.filter(CitizenReview.system_id == system_id)
     all_rows = q.order_by(CitizenReview.updated_at.desc()).all()
+
+    if access_scope in {"externo", "interno"}:
+        all_rows = [r for r in all_rows if sys_map.get(r.system_id, ("", "", "externo"))[2] == access_scope]
 
     total = len(all_rows)
     replied_count = sum(1 for r in all_rows if (r.admin_reply or "").strip())
@@ -506,7 +516,6 @@ def list_management_citizen_reviews(
     if stars is not None:
         filtered = [r for r in filtered if r.stars == stars]
 
-    sys_map = {s.id: (s.name, s.slug) for s in db.query(MonitoredSystem.id, MonitoredSystem.name, MonitoredSystem.slug).all()}
     is_admin = getattr(request.state, "auth_role", "admin") == "admin"
 
     return {
@@ -534,7 +543,10 @@ def reply_citizen_review(
     db.commit()
     db.refresh(rev)
 
-    sys_map = {s.id: (s.name, s.slug) for s in db.query(MonitoredSystem.id, MonitoredSystem.name, MonitoredSystem.slug).all()}
+    sys_map = {
+        s.id: (s.name, s.slug, getattr(s, "access_scope", "externo") or "externo")
+        for s in db.query(MonitoredSystem).all()
+    }
     return _serialize_mgmt_review(rev, sys_map, include_email=True)
 
 

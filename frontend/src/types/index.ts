@@ -1,4 +1,5 @@
 export type SystemStage = "iniciativa" | "producao";
+export type SystemAccessScope = "externo" | "interno";
 export type AiUsage = "com_ia" | "sem_ia" | "hibrido";
 export type SentimentType = "positivo" | "neutro" | "negativo";
 export type PipelineStatus = "novo" | "analisando" | "inscrito" | "premiado" | "descartado";
@@ -13,6 +14,7 @@ export interface MonitoredSystem {
   keywords: string[];
   social_profiles: string[];
   stage: SystemStage;
+  access_scope: SystemAccessScope;
   uses_ai: AiUsage;
   ai_details: string;
   citizen_area: string;
@@ -41,6 +43,7 @@ export interface SystemPayload {
   keywords: string[];
   social_profiles: string[];
   stage: SystemStage;
+  access_scope: SystemAccessScope;
   uses_ai: AiUsage;
   ai_details: string;
   citizen_area: string;
@@ -314,6 +317,7 @@ export interface ProjectStarRating {
   source_scope?: SourceScope;
   system_id: number;
   system_name: string;
+  access_scope?: SystemAccessScope;
   citizen_area: string;
   stars: number;
   rating_label: string;
@@ -340,6 +344,7 @@ export interface ManagementCitizenReview {
   system_id: number;
   system_name: string;
   system_slug: string;
+  system_access_scope?: SystemAccessScope;
   author_name: string;
   author_email: string;
   author_provider: string;

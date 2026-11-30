@@ -54,17 +54,23 @@ def init_db():
 def _run_cross_db_migrations():
     """Safely add new columns to existing tables on BOTH SQLite and PostgreSQL (Neon)."""
     inspector = inspect(engine)
-    if not inspector.has_table("citizen_reviews"):
-        return
-    cols = {c["name"] for c in inspector.get_columns("citizen_reviews")}
     ts_type = "DATETIME" if IS_SQLITE else "TIMESTAMP WITH TIME ZONE"
     with engine.begin() as conn:
-        if "admin_reply" not in cols:
-            conn.execute(text("ALTER TABLE citizen_reviews ADD COLUMN admin_reply TEXT NOT NULL DEFAULT ''"))
-        if "admin_reply_author" not in cols:
-            conn.execute(text("ALTER TABLE citizen_reviews ADD COLUMN admin_reply_author VARCHAR(160) NOT NULL DEFAULT ''"))
-        if "admin_replied_at" not in cols:
-            conn.execute(text(f"ALTER TABLE citizen_reviews ADD COLUMN admin_replied_at {ts_type}"))
+        if inspector.has_table("monitored_systems"):
+            sys_cols = {c["name"] for c in inspector.get_columns("monitored_systems")}
+            if "access_scope" not in sys_cols:
+                conn.execute(
+                    text("ALTER TABLE monitored_systems ADD COLUMN access_scope VARCHAR(30) NOT NULL DEFAULT 'externo'")
+                )
+
+        if inspector.has_table("citizen_reviews"):
+            cols = {c["name"] for c in inspector.get_columns("citizen_reviews")}
+            if "admin_reply" not in cols:
+                conn.execute(text("ALTER TABLE citizen_reviews ADD COLUMN admin_reply TEXT NOT NULL DEFAULT ''"))
+            if "admin_reply_author" not in cols:
+                conn.execute(text("ALTER TABLE citizen_reviews ADD COLUMN admin_reply_author VARCHAR(160) NOT NULL DEFAULT ''"))
+            if "admin_replied_at" not in cols:
+                conn.execute(text(f"ALTER TABLE citizen_reviews ADD COLUMN admin_replied_at {ts_type}"))
 
 
 def _run_sqlite_migrations():

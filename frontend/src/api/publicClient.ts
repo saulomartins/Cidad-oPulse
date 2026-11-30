@@ -7,13 +7,17 @@ export interface PublicStoreConfig {
   google_client_id: string;
   apple_enabled: boolean;
   apple_client_id: string;
+  segid_enabled?: boolean;
+  segid_mode?: "oidc" | "homologacao" | string;
+  segid_issuer_url?: string;
+  segid_allowed_domains?: string;
 }
 
 export interface CitizenUserProfile {
   id: number;
   name: string;
   email: string;
-  provider: "local" | "google" | "apple" | string;
+  provider: "local" | "google" | "apple" | "segid" | string;
   avatar_url: string;
 }
 
@@ -46,6 +50,10 @@ export interface PublicSystemSummary {
   name: string;
   slug: string;
   description: string;
+  access_scope: "externo" | "interno";
+  locked: boolean;
+  can_review: boolean;
+  lock_reason: string;
   citizen_area: string;
   organization_type: string;
   state_uf: string;
@@ -140,6 +148,19 @@ export const publicApi = {
     const res = await pubRequest<{ user: CitizenUserProfile; token: string }>("/auth/apple", {
       method: "POST",
       body: JSON.stringify({ credential, name }),
+    });
+    setCitizenToken(res.token);
+    return res;
+  },
+  loginSegId: async (payload: {
+    identifier: string;
+    password: string;
+    name?: string;
+    mode: "login" | "register";
+  }) => {
+    const res = await pubRequest<{ user: CitizenUserProfile; token: string }>("/auth/segid", {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
     setCitizenToken(res.token);
     return res;

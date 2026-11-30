@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
+  Building2,
   Check,
   Copy,
   ExternalLink,
+  Globe,
+  KeyRound,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Mail,
@@ -76,14 +80,20 @@ export function PublicStorePage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [areaFilter, setAreaFilter] = useState("");
+  const [catalogTab, setCatalogTab] = useState<"externo" | "interno">("externo");
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
   // Auth modal state
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authChannel, setAuthChannel] = useState<"cidadao" | "segid">("cidadao");
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [segIdIdentifier, setSegIdIdentifier] = useState("");
+  const [segIdName, setSegIdName] = useState("");
+  const [segIdPassword, setSegIdPassword] = useState("");
+  const [segIdMode, setSegIdMode] = useState<"login" | "register">("login");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +118,11 @@ export function PublicStorePage() {
       setConfig(cfg);
       setUser(me.user);
       setSystems(list);
+      if (me.user?.provider === "segid") {
+        setCatalogTab("interno");
+      } else {
+        setCatalogTab("externo");
+      }
     } finally {
       setLoading(false);
     }
@@ -161,9 +176,9 @@ export function PublicStorePage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Render Google Sign-In button inside Citizen Auth Modal when open
+  // Render Google Sign-In button inside Citizen Auth Modal when open on citizen channel
   useEffect(() => {
-    if (!authModalOpen || !config?.google_client_id) return;
+    if (!authModalOpen || authChannel !== "cidadao" || !config?.google_client_id) return;
 
     const initGoogle = () => {
       if (!window.google?.accounts?.id || !googleBtnRef.current) return;
@@ -177,8 +192,12 @@ export function PublicStorePage() {
           try {
             const res = await publicApi.loginGoogle(resp.credential);
             setUser(res.user);
+            setCatalogTab("externo");
             setAuthModalOpen(false);
-            if (selectedSlug) await loadDetail(selectedSlug);
+            await Promise.all([
+              publicApi.listSystems().then(setSystems),
+              selectedSlug ? loadDetail(selectedSlug) : Promise.resolve(),
+            ]);
           } catch (err) {
             setAuthError(err instanceof Error ? err.message : "Erro ao entrar com Google.");
           } finally {
@@ -208,7 +227,7 @@ export function PublicStorePage() {
     script.defer = true;
     script.onload = initGoogle;
     document.head.appendChild(script);
-  }, [authModalOpen, config?.google_client_id, selectedSlug, loadDetail]);
+  }, [authModalOpen, authChannel, config?.google_client_id, selectedSlug, loadDetail]);
 
   const handleAppleSignIn = async () => {
     if (!config?.apple_client_id) {
@@ -241,8 +260,12 @@ export function PublicStorePage() {
       const fullName = [resp?.user?.name?.firstName, resp?.user?.name?.lastName].filter(Boolean).join(" ");
       const res = await publicApi.loginApple(idToken, fullName || undefined);
       setUser(res.user);
+      setCatalogTab("externo");
       setAuthModalOpen(false);
-      if (selectedSlug) await loadDetail(selectedSlug);
+      await Promise.all([
+        publicApi.listSystems().then(setSystems),
+        selectedSlug ? loadDetail(selectedSlug) : Promise.resolve(),
+      ]);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Não foi possível entrar com a conta Apple.");
     } finally {
@@ -267,9 +290,13 @@ export function PublicStorePage() {
               password: authPassword,
             });
       setUser(res.user);
+      setCatalogTab("externo");
       setAuthModalOpen(false);
       setAuthPassword("");
-      if (selectedSlug) await loadDetail(selectedSlug);
+      await Promise.all([
+        publicApi.listSystems().then(setSystems),
+        selectedSlug ? loadDetail(selectedSlug) : Promise.resolve(),
+      ]);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Erro na autenticação.");
     } finally {
@@ -277,10 +304,46 @@ export function PublicStorePage() {
     }
   };
 
-  const handleLogoutCitizen = () => {
+  const handleSegIdAuth = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await publicApi.loginSegId({
+        identifier: segIdIdentifier.trim(),
+        password: segIdPassword,
+        name: segIdMode === "register" ? segIdName.trim() : undefined,
+        mode: segIdMode,
+      });
+      setUser(res.user);
+      setCatalogTab("interno");
+      setAuthModalOpen(false);
+      setSegIdPassword("");
+      await Promise.all([
+        publicApi.listSystems().then(setSystems),
+        selectedSlug ? loadDetail(selectedSlug) : Promise.resolve(),
+      ]);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Erro na autenticação SEG.ID.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const openAuthModal = (channel: "cidadao" | "segid" = "cidadao") => {
+    setAuthError(null);
+    setAuthChannel(channel);
+    setAuthModalOpen(true);
+  };
+
+  const handleLogoutCitizen = async () => {
     publicApi.logout();
     setUser(null);
-    if (selectedSlug) loadDetail(selectedSlug);
+    setCatalogTab("externo");
+    await Promise.all([
+      publicApi.listSystems().then(setSystems),
+      selectedSlug ? loadDetail(selectedSlug) : Promise.resolve(),
+    ]);
   };
 
   const handleSubmitReview = async (e: FormEvent) => {
@@ -336,8 +399,12 @@ export function PublicStorePage() {
     }
   };
 
-  const areas = Array.from(new Set(systems.map((s) => s.citizen_area))).filter(Boolean);
-  const filteredSystems = systems.filter((s) => {
+  const externalSystems = systems.filter((s) => (s.access_scope || "externo") !== "interno");
+  const internalSystems = systems.filter((s) => s.access_scope === "interno");
+  const activeTabSystems = catalogTab === "interno" ? internalSystems : externalSystems;
+
+  const areas = Array.from(new Set(activeTabSystems.map((s) => s.citizen_area))).filter(Boolean);
+  const filteredSystems = activeTabSystems.filter((s) => {
     if (areaFilter && s.citizen_area !== areaFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -349,6 +416,7 @@ export function PublicStorePage() {
     }
     return true;
   });
+  const isSegIdUser = user?.provider === "segid";
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -395,11 +463,13 @@ export function PublicStorePage() {
                 <div className="hidden sm:block">
                   <div className="font-bold leading-tight text-slate-800">{user.name}</div>
                   <div className="text-[10px] text-slate-500">
-                    {user.provider === "google"
-                      ? "Conta Google"
+                    {user.provider === "segid"
+                      ? "SEG.ID • Interno"
+                      : user.provider === "google"
+                      ? "Conta Google • Externo"
                       : user.provider === "apple"
-                      ? "Conta Apple"
-                      : "Conta cadastrada"}
+                      ? "Conta Apple • Externo"
+                      : "Conta Cidadão • Externo"}
                   </div>
                 </div>
                 <button
@@ -411,16 +481,23 @@ export function PublicStorePage() {
                 </button>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthError(null);
-                  setAuthModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-              >
-                <LogIn className="h-3.5 w-3.5" /> Entrar / Cadastrar
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAuthModal("segid")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-violet-300 bg-violet-50 px-3.5 py-2 text-xs font-semibold text-violet-900 shadow-sm hover:bg-violet-100"
+                  title="Acesso institucional para avaliar sistemas de uso interno do órgão"
+                >
+                  <Building2 className="h-3.5 w-3.5" /> Entrar com SEG.ID
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAuthModal("cidadao")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+                >
+                  <LogIn className="h-3.5 w-3.5" /> Entrar (Cidadão)
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -473,6 +550,23 @@ export function PublicStorePage() {
                         {detail.name}
                       </h1>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${
+                            detail.access_scope === "interno"
+                              ? "bg-violet-100 text-violet-900"
+                              : "bg-sky-100 text-sky-900"
+                          }`}
+                        >
+                          {detail.access_scope === "interno" ? (
+                            <>
+                              <Building2 className="h-3 w-3" /> Uso Interno do Órgão (SEG.ID)
+                            </>
+                          ) : (
+                            <>
+                              <Globe className="h-3 w-3" /> Uso Externo (Cidadão)
+                            </>
+                          )}
+                        </span>
                         <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-semibold text-indigo-700">
                           {detail.citizen_area}
                         </span>
@@ -550,7 +644,7 @@ export function PublicStorePage() {
                   </div>
                   <p className="mt-3 border-t border-amber-100 pt-2.5 text-[11px] text-slate-600">
                     <Sparkles className="mr-1 inline h-3.5 w-3.5 text-indigo-600" />
-                    <strong>{detail.citizen_reviews_count}</strong> avaliação(ões) direta(s) de cidadãos neste portal + monitoramento de sentimento.
+                    <strong>{detail.citizen_reviews_count}</strong> avaliação(ões) direta(s) de usuários autenticados nesta loja (isoladas das redes sociais).
                   </p>
                 </div>
               </div>
@@ -574,22 +668,58 @@ export function PublicStorePage() {
                 )}
               </div>
 
-              {!user ? (
+              {detail.locked ? (
+                <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-2xl border border-dashed border-violet-300 bg-violet-50/60 p-6 text-center sm:flex-row sm:text-left">
+                  <div className="flex items-start gap-3">
+                    <Lock className="mt-0.5 h-5 w-5 shrink-0 text-violet-700" />
+                    <div>
+                      <p className="text-sm font-bold text-violet-950">
+                        {detail.access_scope === "interno"
+                          ? "Sistema de Uso Interno do Órgão — Acesso Exclusivo via SEG.ID"
+                          : "Sistema de Uso Externo — Acesso Exclusivo via Conta Cidadão (Google/Apple/E-mail)"}
+                      </p>
+                      <p className="mt-1 text-xs text-violet-900/80">
+                        {detail.lock_reason ||
+                          (detail.access_scope === "interno"
+                            ? "Para acessar e avaliar sistemas internos do órgão, entre com sua conta corporativa SEG.ID."
+                            : "Sua sessão SEG.ID acessa apenas sistemas internos. Saia e entre com Google (Gmail), Apple ou conta cidadão para avaliar sistemas externos.")}
+                      </p>
+                    </div>
+                  </div>
+                  {detail.access_scope === "interno" ? (
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal("segid")}
+                      className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-violet-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-800"
+                    >
+                      <Building2 className="h-4 w-4" /> Entrar com SEG.ID
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handleLogoutCitizen();
+                        openAuthModal("cidadao");
+                      }}
+                      className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+                    >
+                      <LogIn className="h-4 w-4" /> Trocar para Conta Cidadão
+                    </button>
+                  )}
+                </div>
+              ) : !user ? (
                 <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/50 p-6 text-center sm:flex-row sm:text-left">
                   <div>
                     <p className="text-sm font-bold text-indigo-950">
                       Entre com Google (Gmail), Apple ou crie uma conta rápida para avaliar
                     </p>
                     <p className="mt-1 text-xs text-indigo-800/80">
-                      Identificamos quem avalia para evitar spam e garantir opiniões reais de cidadãos e usuários.
+                      Identificamos quem avalia para evitar spam e garantir opiniões reais de usuários deste sistema externo.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setAuthError(null);
-                      setAuthModalOpen(true);
-                    }}
+                    onClick={() => openAuthModal("cidadao")}
                     className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
                     <LogIn className="h-4 w-4" /> Entrar para Avaliar
@@ -720,7 +850,12 @@ export function PublicStorePage() {
                 Avaliações e Comentários dos Usuários ({detail.reviews.length})
               </h3>
 
-              {detail.reviews.length === 0 ? (
+              {detail.access_scope === "interno" && detail.locked ? (
+                <div className="rounded-2xl border border-dashed border-violet-300 bg-violet-50/50 py-10 text-center text-sm text-violet-900">
+                  <Lock className="mx-auto mb-2 h-5 w-5 text-violet-700" />
+                  As avaliações de sistemas internos são restritas a servidores autenticados via <strong>SEG.ID</strong>.
+                </div>
+              ) : detail.reviews.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-12 text-center text-sm text-slate-500">
                   Ainda não há avaliações diretas neste portal para <strong>{detail.name}</strong>. Seja o primeiro a avaliar!
                 </div>
@@ -749,7 +884,9 @@ export function PublicStorePage() {
                                   </span>
                                 )}
                                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                                  {rev.author_provider === "google"
+                                  {rev.author_provider === "segid"
+                                    ? "Servidor verificado via SEG.ID"
+                                    : rev.author_provider === "google"
                                     ? "Verificado via Google"
                                     : rev.author_provider === "apple"
                                     ? "Verificado via Apple"
@@ -883,65 +1020,174 @@ export function PublicStorePage() {
               </div>
             </div>
 
-            {/* Systems Store Grid */}
-            <div className="grid gap-5 md:grid-cols-2">
-              {filteredSystems.map((sys) => (
-                <div
-                  key={sys.id}
-                  onClick={() => navigateToSystem(sys.slug)}
-                  className="group flex cursor-pointer flex-col justify-between rounded-3xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
+            {/* External (Gmail/Apple) vs Internal (SEG.ID) Store Tabs */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+              <div className="grid grid-cols-2 gap-2 sm:inline-flex">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatalogTab("externo");
+                    setAreaFilter("");
+                  }}
+                  className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                    catalogTab === "externo"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3.5">
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-cyan-500 text-lg font-extrabold text-white shadow-md">
-                          {sys.name.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div>
-                          <h2 className="text-lg font-bold text-slate-900 group-hover:text-indigo-700">
-                            {sys.name}
-                          </h2>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                            <span className="font-semibold text-indigo-700">{sys.citizen_area}</span>
-                            <span>•</span>
-                            <span>{sys.organization_type}</span>
-                            {sys.state_uf && (
-                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                                {sys.state_uf}
+                  <Globe className="h-4 w-4" />
+                  Sistemas Externos ({externalSystems.length})
+                  <span className="hidden rounded-full bg-white/20 px-2 py-0.5 text-[10px] sm:inline">
+                    Gmail / Apple / Conta
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatalogTab("interno");
+                    setAreaFilter("");
+                  }}
+                  className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+                    catalogTab === "interno"
+                      ? "bg-violet-700 text-white shadow-sm"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  <Building2 className="h-4 w-4" />
+                  Sistemas Internos ({internalSystems.length})
+                  <span className="hidden rounded-full bg-white/20 px-2 py-0.5 text-[10px] sm:inline">
+                    SEG.ID
+                  </span>
+                </button>
+              </div>
+
+              <div className="text-xs text-slate-500">
+                {catalogTab === "interno" ? (
+                  isSegIdUser ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-violet-700">
+                      <ShieldCheck className="h-4 w-4" /> Acesso SEG.ID liberado para sistemas internos
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal("segid")}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100"
+                    >
+                      <Lock className="h-3.5 w-3.5" /> Entrar via SEG.ID para liberar internos →
+                    </button>
+                  )
+                ) : isSegIdUser ? (
+                  <span className="inline-flex items-center gap-1 font-medium text-amber-700">
+                    <Lock className="h-3.5 w-3.5" /> Sessão SEG.ID ativa (exclusiva para sistemas internos)
+                  </span>
+                ) : (
+                  <span>Acesso aberto a cidadãos com Google (Gmail), Apple ou conta cadastrada</span>
+                )}
+              </div>
+            </div>
+
+            {/* Systems Store Grid */}
+            {filteredSystems.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-slate-300 bg-white py-14 text-center">
+                <p className="text-sm font-semibold text-slate-700">
+                  {catalogTab === "interno"
+                    ? "Nenhum sistema marcado como 'Uso Interno do Órgão (SEG.ID)' encontrado ainda."
+                    : "Nenhum sistema de uso externo encontrado com os filtros atuais."}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {catalogTab === "interno"
+                    ? "No painel de gestão, edite um sistema e marque o campo 'Tipo de Uso' como Uso Interno do Órgão (SEG.ID) para exibi-lo aqui."
+                    : "Tente limpar a busca ou trocar de aba."}
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-5 md:grid-cols-2">
+                {filteredSystems.map((sys) => (
+                  <div
+                    key={sys.id}
+                    onClick={() => navigateToSystem(sys.slug)}
+                    className={`group flex cursor-pointer flex-col justify-between rounded-3xl border bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
+                      sys.access_scope === "interno"
+                        ? "border-violet-200 hover:border-violet-400"
+                        : "border-slate-200 hover:border-indigo-300"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3.5">
+                          <div
+                            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-lg font-extrabold text-white shadow-md ${
+                              sys.access_scope === "interno"
+                                ? "bg-gradient-to-br from-violet-700 to-indigo-600"
+                                : "bg-gradient-to-br from-indigo-600 to-cyan-500"
+                            }`}
+                          >
+                            {sys.name.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h2 className="text-lg font-bold text-slate-900 group-hover:text-indigo-700">
+                                {sys.name}
+                              </h2>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  sys.access_scope === "interno"
+                                    ? "bg-violet-100 text-violet-800"
+                                    : "bg-sky-100 text-sky-800"
+                                }`}
+                              >
+                                {sys.access_scope === "interno" ? "SEG.ID" : "Externo"}
                               </span>
-                            )}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                              <span className="font-semibold text-indigo-700">{sys.citizen_area}</span>
+                              <span>•</span>
+                              <span>{sys.organization_type}</span>
+                              {sys.state_uf && (
+                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                                  {sys.state_uf}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-center">
+                          <div className="flex items-center justify-center gap-1 text-base font-extrabold text-slate-900">
+                            {sys.total_evaluations > 0 ? sys.stars.toFixed(1).replace(".", ",") : "—"}
+                            <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                          </div>
+                          <div className="text-[10px] font-semibold text-amber-900">
+                            {sys.total_evaluations} aval.
                           </div>
                         </div>
                       </div>
 
-                      <div className="shrink-0 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-center">
-                        <div className="flex items-center justify-center gap-1 text-base font-extrabold text-slate-900">
-                          {sys.total_evaluations > 0 ? sys.stars.toFixed(1).replace(".", ",") : "—"}
-                          <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-                        </div>
-                        <div className="text-[10px] font-semibold text-amber-900">
-                          {sys.total_evaluations} aval.
-                        </div>
+                      <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-slate-600">
+                        {sys.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
+                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                        <StarRow stars={sys.stars} size="sm" />
+                        <span>({sys.citizen_reviews_count} na loja)</span>
                       </div>
+                      {sys.locked ? (
+                        <span className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-3 py-1.5 text-xs font-bold text-violet-900">
+                          <Lock className="h-3.5 w-3.5" />
+                          {sys.access_scope === "interno" ? "Requer SEG.ID" : "Conta Cidadão"}
+                        </span>
+                      ) : (
+                        <span className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white group-hover:bg-indigo-700">
+                          Avaliar / Ver comentários →
+                        </span>
+                      )}
                     </div>
-
-                    <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-slate-600">
-                      {sys.description}
-                    </p>
                   </div>
-
-                  <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <StarRow stars={sys.stars} size="sm" />
-                      <span>({sys.citizen_reviews_count} no portal)</span>
-                    </div>
-                    <span className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white group-hover:bg-indigo-700">
-                      Avaliar / Ver comentários →
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -956,13 +1202,15 @@ export function PublicStorePage() {
             className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl sm:p-7"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-5 flex items-start justify-between gap-2">
+            <div className="mb-4 flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900">
-                  Entrar para avaliar
+                  {authChannel === "segid" ? "Acesso Institucional — SEG.ID" : "Entrar como Cidadão"}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Use sua conta Google (Gmail), Apple ou cadastre-se com e-mail e senha.
+                  {authChannel === "segid"
+                    ? "Exclusivo para servidores avaliarem sistemas de uso interno do órgão."
+                    : "Use Google (Gmail), Apple ou e-mail para avaliar sistemas de uso externo."}
                 </p>
               </div>
               <button
@@ -974,125 +1222,262 @@ export function PublicStorePage() {
               </button>
             </div>
 
-            {/* Social Login Buttons */}
-            <div className="space-y-2.5">
-              {config?.google_client_id && (
-                <div className="flex justify-center">
-                  <div ref={googleBtnRef} />
+            {/* Channel Switcher: Cidadão (Externos) vs SEG.ID (Internos) */}
+            <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthChannel("cidadao");
+                  setAuthError(null);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 transition ${
+                  authChannel === "cidadao"
+                    ? "bg-indigo-600 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" /> Cidadão (Externos)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthChannel("segid");
+                  setAuthError(null);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 transition ${
+                  authChannel === "segid"
+                    ? "bg-violet-700 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5" /> SEG.ID (Internos)
+              </button>
+            </div>
+
+            {authChannel === "segid" ? (
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-3.5 text-xs text-violet-950">
+                  <div className="flex items-center gap-1.5 font-bold text-violet-900">
+                    <KeyRound className="h-4 w-4 text-violet-700" />
+                    Autenticação Corporativa SEG.ID
+                  </div>
+                  <p className="mt-1 leading-relaxed text-violet-900/80">
+                    {config?.segid_mode === "oidc"
+                      ? "Conectado ao provedor corporativo SEG.ID (SSO OIDC)."
+                      : "Modo inicial (homologação) pronto para integração com o SSO OIDC do SEG.ID. Entre com seu e-mail institucional ou matrícula/MASP para acessar os sistemas internos."}
+                  </p>
                 </div>
-              )}
 
-              <button
-                type="button"
-                onClick={handleAppleSignIn}
-                disabled={authBusy}
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60"
-              >
-                <svg className="h-4 w-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
-                </svg>
-                Continuar com Apple
-              </button>
-            </div>
+                <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSegIdMode("login");
+                      setAuthError(null);
+                    }}
+                    className={`rounded-lg py-1.5 transition ${
+                      segIdMode === "login" ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    Entrar com SEG.ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSegIdMode("register");
+                      setAuthError(null);
+                    }}
+                    className={`rounded-lg py-1.5 transition ${
+                      segIdMode === "register" ? "bg-white text-violet-800 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    Primeiro acesso SEG.ID
+                  </button>
+                </div>
 
-            <div className="relative my-5">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200" />
-              </div>
-              <div className="relative flex justify-center text-[11px] uppercase">
-                <span className="bg-white px-2.5 font-semibold text-slate-400">ou com e-mail e senha</span>
-              </div>
-            </div>
+                <form onSubmit={handleSegIdAuth} className="space-y-3">
+                  {segIdMode === "register" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Nome do Servidor / Colaborador
+                      </label>
+                      <input
+                        required
+                        minLength={2}
+                        value={segIdName}
+                        onChange={(e) => setSegIdName(e.target.value)}
+                        placeholder="Ex.: Ana Paula (SEE-MG)"
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                      />
+                    </div>
+                  )}
 
-            {/* Mode Switcher */}
-            <div className="mb-4 grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode("login");
-                  setAuthError(null);
-                }}
-                className={`rounded-lg py-1.5 transition ${
-                  authMode === "login" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"
-                }`}
-              >
-                Já tenho conta
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode("register");
-                  setAuthError(null);
-                }}
-                className={`rounded-lg py-1.5 transition ${
-                  authMode === "register" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"
-                }`}
-              >
-                Criar conta grátis
-              </button>
-            </div>
-
-            <form onSubmit={handleLocalAuth} className="space-y-3">
-              {authMode === "register" && (
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Seu nome</label>
-                  <div className="relative">
-                    <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      E-mail institucional ou Matrícula / MASP (SEG.ID)
+                    </label>
                     <input
                       required
-                      minLength={2}
-                      value={authName}
-                      onChange={(e) => setAuthName(e.target.value)}
-                      placeholder="Ex.: Maria Silva"
-                      className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
+                      minLength={3}
+                      value={segIdIdentifier}
+                      onChange={(e) => setSegIdIdentifier(e.target.value)}
+                      placeholder="Ex.: nome@orgao.mg.gov.br ou MASP123456"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
                     />
                   </div>
-                </div>
-              )}
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">E-mail</label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    required
-                    type="email"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="voce@exemplo.com"
-                    className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
-                  />
-                </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Senha SEG.ID</label>
+                    <input
+                      required
+                      type="password"
+                      minLength={4}
+                      value={segIdPassword}
+                      onChange={(e) => setSegIdPassword(e.target.value)}
+                      placeholder="Digite sua senha"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-violet-600 focus:outline-none"
+                    />
+                  </div>
+
+                  {authError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                      {authError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={authBusy}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-violet-800 disabled:opacity-60"
+                  >
+                    {authBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Building2 className="h-4 w-4" />}
+                    {segIdMode === "register" ? "Cadastrar e Entrar via SEG.ID" : "Entrar via SEG.ID"}
+                  </button>
+                </form>
               </div>
+            ) : (
+              <>
+                {/* Social Login Buttons (Cidadão / Sistemas Externos) */}
+                <div className="space-y-2.5">
+                  {config?.google_client_id && (
+                    <div className="flex justify-center">
+                      <div ref={googleBtnRef} />
+                    </div>
+                  )}
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Senha</label>
-                <input
-                  required
-                  type="password"
-                  minLength={authMode === "register" ? 6 : 1}
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder={authMode === "register" ? "Mínimo de 6 caracteres" : "Sua senha"}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
-
-              {authError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-                  {authError}
+                  <button
+                    type="button"
+                    onClick={handleAppleSignIn}
+                    disabled={authBusy}
+                    className="flex w-full items-center justify-center gap-2 rounded-full bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    <svg className="h-4 w-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
+                    </svg>
+                    Continuar com Apple
+                  </button>
                 </div>
-              )}
 
-              <button
-                type="submit"
-                disabled={authBusy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
-              >
-                {authBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                {authMode === "register" ? "Criar Conta e Entrar" : "Entrar com E-mail"}
-              </button>
-            </form>
+                <div className="relative my-5">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-slate-200" />
+                  </div>
+                  <div className="relative flex justify-center text-[11px] uppercase">
+                    <span className="bg-white px-2.5 font-semibold text-slate-400">ou com e-mail e senha</span>
+                  </div>
+                </div>
+
+                {/* Mode Switcher */}
+                <div className="mb-4 grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("login");
+                      setAuthError(null);
+                    }}
+                    className={`rounded-lg py-1.5 transition ${
+                      authMode === "login" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    Já tenho conta
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("register");
+                      setAuthError(null);
+                    }}
+                    className={`rounded-lg py-1.5 transition ${
+                      authMode === "register" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"
+                    }`}
+                  >
+                    Criar conta grátis
+                  </button>
+                </div>
+
+                <form onSubmit={handleLocalAuth} className="space-y-3">
+                  {authMode === "register" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">Seu nome</label>
+                      <div className="relative">
+                        <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          required
+                          minLength={2}
+                          value={authName}
+                          onChange={(e) => setAuthName(e.target.value)}
+                          placeholder="Ex.: Maria Silva"
+                          className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">E-mail</label>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        required
+                        type="email"
+                        value={authEmail}
+                        onChange={(e) => setAuthEmail(e.target.value)}
+                        placeholder="voce@exemplo.com"
+                        className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">Senha</label>
+                    <input
+                      required
+                      type="password"
+                      minLength={authMode === "register" ? 6 : 1}
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      placeholder={authMode === "register" ? "Mínimo de 6 caracteres" : "Sua senha"}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {authError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                      {authError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={authBusy}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                  >
+                    {authBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {authMode === "register" ? "Criar Conta e Entrar" : "Entrar com E-mail"}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}

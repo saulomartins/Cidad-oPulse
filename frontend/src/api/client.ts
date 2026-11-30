@@ -266,11 +266,13 @@ export const api = {
   // Management view of public store citizen reviews & official replies
   listCitizenReviews: (params?: {
     systemId?: number | null;
+    accessScope?: "all" | "externo" | "interno";
     replied?: "all" | "pending" | "replied";
     stars?: number | null;
   }) => {
     const qs = new URLSearchParams();
     if (params?.systemId) qs.set("system_id", String(params.systemId));
+    if (params?.accessScope && params.accessScope !== "all") qs.set("access_scope", params.accessScope);
     if (params?.replied && params.replied !== "all") qs.set("replied", params.replied);
     if (params?.stars) qs.set("stars", String(params.stars));
     const q = qs.toString();

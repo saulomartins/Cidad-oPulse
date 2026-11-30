@@ -48,6 +48,7 @@ export function CitizenReviewsPage({
   const [selectedSystemId, setSelectedSystemId] = useState<string>(
     initialSystemId ? String(initialSystemId) : ""
   );
+  const [accessScopeFilter, setAccessScopeFilter] = useState<"all" | "externo" | "interno">("all");
   const [repliedFilter, setRepliedFilter] = useState<"all" | "pending" | "replied">("all");
   const [starsFilter, setStarsFilter] = useState<string>("");
   const [search, setSearch] = useState("");
@@ -70,6 +71,7 @@ export function CitizenReviewsPage({
     try {
       const res = await api.listCitizenReviews({
         systemId: selectedSystemId ? Number(selectedSystemId) : null,
+        accessScope: accessScopeFilter,
         replied: repliedFilter,
         stars: starsFilter ? Number(starsFilter) : null,
       });
@@ -77,7 +79,7 @@ export function CitizenReviewsPage({
     } finally {
       setLoading(false);
     }
-  }, [selectedSystemId, repliedFilter, starsFilter]);
+  }, [selectedSystemId, accessScopeFilter, repliedFilter, starsFilter]);
 
   useEffect(() => {
     loadReviews();
@@ -208,7 +210,7 @@ export function CitizenReviewsPage({
 
       {/* Filters */}
       <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-12">
-        <div className="relative md:col-span-4">
+        <div className="relative md:col-span-3">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             value={search}
@@ -221,7 +223,7 @@ export function CitizenReviewsPage({
         <select
           value={selectedSystemId}
           onChange={(e) => setSelectedSystemId(e.target.value)}
-          className="rounded-xl border border-slate-300 px-3 py-2 text-sm md:col-span-3"
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm md:col-span-2"
         >
           <option value="">Todos os projetos</option>
           {systems.map((s) => (
@@ -229,6 +231,16 @@ export function CitizenReviewsPage({
               {s.name}
             </option>
           ))}
+        </select>
+
+        <select
+          value={accessScopeFilter}
+          onChange={(e) => setAccessScopeFilter(e.target.value as "all" | "externo" | "interno")}
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm md:col-span-2"
+        >
+          <option value="all">Externos + Internos</option>
+          <option value="externo">Uso Externo (Gmail/Apple)</option>
+          <option value="interno">Uso Interno (SEG.ID)</option>
         </select>
 
         <select
@@ -299,6 +311,15 @@ export function CitizenReviewsPage({
                       <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-bold text-indigo-700">
                         {rev.system_name}
                       </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          rev.system_access_scope === "interno"
+                            ? "bg-violet-100 text-violet-800"
+                            : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {rev.system_access_scope === "interno" ? "Interno • SEG.ID" : "Externo • Cidadão"}
+                      </span>
                       <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${cat.cls}`}>
                         {cat.label}
                       </span>
@@ -318,8 +339,16 @@ export function CitizenReviewsPage({
                       {rev.author_email && (
                         <span className="font-mono text-[11px] text-slate-500">({rev.author_email})</span>
                       )}
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                        {rev.author_provider === "google"
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          rev.author_provider === "segid"
+                            ? "bg-violet-100 text-violet-800"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {rev.author_provider === "segid"
+                          ? "SEG.ID (Corporativo)"
+                          : rev.author_provider === "google"
                           ? "Google"
                           : rev.author_provider === "apple"
                           ? "Apple"

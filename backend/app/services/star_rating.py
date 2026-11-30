@@ -287,6 +287,7 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         "source_scope": source_scope,
         "system_id": system.id,
         "system_name": system.name,
+        "access_scope": getattr(system, "access_scope", "externo") or "externo",
         "citizen_area": system.citizen_area,
         "stars": stars,
         "rating_label": _label_from_stars(stars, total),

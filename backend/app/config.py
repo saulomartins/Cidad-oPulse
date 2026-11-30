@@ -22,10 +22,13 @@ class Settings(BaseSettings):
     app_name: str = "CidadãoPulse"
     database_url: str = f"sqlite:///{(DATA_DIR / 'cidadao_pulse.db').as_posix()}"
 
-    # Optional access password & Google (Gmail) / Apple OAuth
+    # Optional access password & Google (Gmail) / Apple / SEG.ID OAuth
     app_password: str = ""
     google_client_id: str = ""
     apple_client_id: str = ""
+    segid_issuer_url: str = ""
+    segid_client_id: str = ""
+    segid_allowed_domains: str = ""
     admin_google_emails: str = ""
     allowed_google_emails: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"

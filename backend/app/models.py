@@ -38,6 +38,8 @@ class MonitoredSystem(Base):
     # Perfil para Radar Mundial de Prêmios e Concursos
     stage: Mapped[str] = mapped_column(String(40), nullable=False, default="iniciativa")
     # iniciativa | producao
+    access_scope: Mapped[str] = mapped_column(String(30), nullable=False, default="externo")
+    # externo (cidadão — Gmail/Apple/Conta) | interno (servidores do órgão — SEG.ID)
     uses_ai: Mapped[str] = mapped_column(String(40), nullable=False, default="sem_ia")
     # com_ia | sem_ia | hibrido
     ai_details: Mapped[str] = mapped_column(Text, nullable=False, default="")
