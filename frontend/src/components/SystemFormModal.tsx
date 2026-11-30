@@ -81,12 +81,14 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
   const [monitorSentiment, setMonitorSentiment] = useState(initial?.monitor_sentiment ?? true);
   const [monitorAwards, setMonitorAwards] = useState(initial?.monitor_awards ?? true);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const isMunicipalScope = organizationType.toLowerCase().includes("municipal");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setSaveError(null);
     try {
       const urls = urlsText
         .split(/[\n,]+/)
@@ -122,6 +124,8 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
         is_active: true,
       });
       onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Erro ao salvar alterações do sistema.");
     } finally {
       setSaving(false);
     }
@@ -420,6 +424,12 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
               </label>
             </div>
           </div>
+
+          {saveError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {saveError}
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
             <button
