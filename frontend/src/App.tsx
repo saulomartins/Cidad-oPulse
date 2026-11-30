@@ -9,6 +9,7 @@ import { TemporalAnalysisPage } from "./pages/TemporalAnalysisPage";
 import { ProblemDiagnosticsPage } from "./pages/ProblemDiagnosticsPage";
 import { AwardsPage } from "./pages/AwardsPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { PublicStorePage } from "./pages/PublicStorePage";
 import type {
   AppSettings,
   AwardOpportunity,
@@ -24,6 +25,15 @@ import type {
 } from "./types";
 
 export default function App() {
+  // Public Citizen App-Store / Review Portal (/avaliar & /avaliar/<slug>) — completely outside management auth!
+  if (typeof window !== "undefined" && window.location.pathname.startsWith("/avaliar")) {
+    return <PublicStorePage />;
+  }
+
+  return <ManagementApp />;
+}
+
+function ManagementApp() {
   const [authChecked, setAuthChecked] = useState(false);
   const [authRequired, setAuthRequired] = useState(false);
   const [authenticated, setAuthenticated] = useState(true);

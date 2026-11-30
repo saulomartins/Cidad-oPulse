@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.config import BASE_DIR, env_settings
 from app.database import SessionLocal, get_db, init_db
 from app.models import AccessToken, AppSetting
-from app.routers import awards, jobs, sentiment, settings, systems
+from app.routers import awards, jobs, public_store, sentiment, settings, systems
 from app.seed import seed_initial_data
 from app.services.scheduler import start_scheduler, stop_scheduler
 
@@ -210,6 +210,7 @@ async def auth_and_rbac_middleware(request: Request, call_next):
     if (
         request.method != "OPTIONS"
         and path.startswith("/api/")
+        and not path.startswith("/api/public/")
         and path not in {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/google"}
     ):
         authenticated, role, label, _ = _resolve_auth_context(request)
@@ -521,6 +522,7 @@ def revoke_access_token(token_id: int, db: Session = Depends(get_db)):
     return Response(status_code=204)
 
 
+app.include_router(public_store.router)
 app.include_router(systems.router)
 app.include_router(sentiment.router)
 app.include_router(awards.router)

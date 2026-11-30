@@ -225,3 +225,54 @@ class AccessToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class CitizenUser(Base):
+    """Usuário cidadão autenticado na loja pública de avaliações (/avaliar) via Gmail, Apple ou E-mail/Senha."""
+
+    __tablename__ = "citizen_users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    email: Mapped[str] = mapped_column(String(200), nullable=False, unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    provider: Mapped[str] = mapped_column(String(30), nullable=False, default="local")
+    # local | google | apple
+    provider_sub: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    avatar_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    reviews: Mapped[list["CitizenReview"]] = relationship(
+        "CitizenReview", back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class CitizenReview(Base):
+    """Avaliação (1 a 5 estrelas + comentário) enviada por um cidadão na loja pública /avaliar."""
+
+    __tablename__ = "citizen_reviews"
+    __table_args__ = (
+        UniqueConstraint("system_id", "user_id", name="uq_citizen_review_system_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    system_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("monitored_systems.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("citizen_users.id", ondelete="CASCADE"), index=True
+    )
+    mention_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("mentions.id", ondelete="SET NULL"), nullable=True
+    )
+    stars: Mapped[int] = mapped_column(Integer, nullable=False)  # 1..5
+    category: Mapped[str] = mapped_column(String(60), nullable=False, default="geral")
+    # elogio | sugestao | bug | acesso | geral
+    comment: Mapped[str] = mapped_column(Text, nullable=False)
+    sentiment: Mapped[str] = mapped_column(String(20), nullable=False, default="neutro")
+    sentiment_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    user: Mapped["CitizenUser"] = relationship("CitizenUser", back_populates="reviews")

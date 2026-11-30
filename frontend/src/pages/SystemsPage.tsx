@@ -2,12 +2,16 @@ import { useState } from "react";
 import {
   Activity,
   Award,
+  Check,
+  Copy,
   Cpu,
   Edit3,
+  ExternalLink,
   Globe,
   Loader2,
   MapPin,
   Plus,
+  Store,
   Tag,
   Trash2,
 } from "lucide-react";
@@ -47,6 +51,18 @@ export function SystemsPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MonitoredSystem | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [copiedPublicSlug, setCopiedPublicSlug] = useState<string | null>(null);
+
+  const handleCopyPublicLink = async (slug: string) => {
+    const url = `${window.location.origin}/avaliar/${encodeURIComponent(slug)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedPublicSlug(slug);
+      setTimeout(() => setCopiedPublicSlug(null), 2000);
+    } catch {
+      // ignore
+    }
+  };
 
   const handleOpenNew = () => {
     setEditing(null);
@@ -272,6 +288,39 @@ export function SystemsPage({
                   >
                     <strong>{sys.awards_count}</strong> premiações →
                   </button>
+                </div>
+
+                {/* Public Citizen Store Link */}
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-200/80 bg-cyan-50/50 px-3 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-cyan-900">
+                    <Store className="h-3.5 w-3.5 text-cyan-700" />
+                    Link público p/ cidadãos avaliarem:
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPublicLink(sys.slug)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-cyan-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100"
+                    >
+                      {copiedPublicSlug === sys.slug ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600" /> Copiado!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" /> Copiar link
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={`/avaliar/${encodeURIComponent(sys.slug)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800"
+                    >
+                      Abrir loja <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
                 </div>
 
                 {isAdmin && (

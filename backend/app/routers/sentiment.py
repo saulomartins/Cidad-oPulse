@@ -236,7 +236,13 @@ def cleanup_irrelevant_mentions(
 
         # Direct comments extracted from an already-relevant post (via Apify/Meta/YouTube)
         # do not need to repeat the system name inside every short reply.
-        if m.content_type == "comment" and m.source_connector in {"apify_social", "meta_api", "youtube", "manual_import"}:
+        if m.content_type == "comment" and m.source_connector in {
+            "apify_social",
+            "meta_api",
+            "youtube",
+            "manual_import",
+            "portal_cidadao",
+        }:
             continue
 
         is_rel, _, _ = evaluate_mention_relevance(

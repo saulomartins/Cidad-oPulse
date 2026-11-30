@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Store,
   TrendingUp,
   X,
 } from "lucide-react";
@@ -104,6 +105,24 @@ export function Layout({
               </button>
             );
           })}
+
+          <div className="pt-3">
+            <a
+              href="/avaliar"
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-full items-center justify-between rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2.5 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-500/20 hover:text-white"
+              title="Abre o portal público de avaliações fora da gestão"
+            >
+              <span className="flex items-center gap-3">
+                <Store className="h-4 w-4 text-cyan-300" />
+                Loja Pública
+              </span>
+              <span className="rounded-full bg-cyan-400/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                /avaliar ↗
+              </span>
+            </a>
+          </div>
         </nav>
 
         <div className="m-3 rounded-xl border border-slate-800 bg-slate-800/60 p-3.5 text-xs">

@@ -680,6 +680,77 @@ def test_project_star_ratings_endpoint(client: TestClient):
     assert sum(b["count"] for b in first["star_distribution"]) == first["total_mentions"]
 
 
+def test_public_citizen_store_reviews_feed_sentiment_and_isolate_admin(client: TestClient, monkeypatch):
+    # Even when management panel is strictly locked with APP_PASSWORD, /api/public/* stays accessible!
+    monkeypatch.setenv("APP_PASSWORD", "admin-only-pass-2026")
+    assert client.get("/api/systems").status_code == 401
+
+    pub_systems = client.get("/api/public/systems")
+    assert pub_systems.status_code == 200
+    sys_list = pub_systems.json()
+    assert len(sys_list) >= 1
+    target_sys = sys_list[0]
+
+    # 1. Citizen registers with normal email + password
+    reg = client.post(
+        "/api/public/auth/register",
+        json={"name": "Maria Professora", "email": "maria.prof@escola.mg.gov.br", "password": "minhasenha123"},
+    )
+    assert reg.status_code == 201
+    cit_token = reg.json()["token"]
+    assert cit_token.startswith("cit_")
+
+    # Security boundary: citizen token MUST NOT access management /api/systems or /api/settings!
+    cit_headers = {"Authorization": f"Bearer {cit_token}"}
+    assert client.get("/api/systems", headers=cit_headers).status_code == 401
+    assert client.get("/api/settings", headers=cit_headers).status_code == 401
+
+    # 2. Citizen submits a 2-star negative bug review -> automatically feeds sentiment Mention!
+    rev = client.post(
+        f"/api/public/systems/{target_sys['id']}/reviews",
+        json={
+            "stars": 2,
+            "category": "bug",
+            "comment": "O aplicativo trava muito na tela de lançamento de notas e dá erro no login.",
+        },
+        headers=cit_headers,
+    )
+    assert rev.status_code == 201
+    rev_data = rev.json()
+    assert rev_data["stars"] == 2
+    assert rev_data["sentiment"] == "negativo"
+
+    # 3. Verify review appears in public detail AND in admin's Sentiment Monitor!
+    detail = client.get(f"/api/public/systems/{target_sys['slug']}", headers=cit_headers).json()
+    assert detail["citizen_reviews_count"] >= 1
+    assert detail["my_review"]["id"] == rev_data["id"]
+
+    admin_login = client.post("/api/auth/login", json={"password": "admin-only-pass-2026"}).json()
+    admin_headers = {"Authorization": f"Bearer {admin_login['token']}"}
+    mentions = client.get(f"/api/sentiment/mentions?system_id={target_sys['id']}", headers=admin_headers).json()
+    assert any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in mentions)
+
+    # 4. Citizen can also sign in with ANY Gmail via /api/public/auth/google
+    import app.routers.public_store as pub_mod
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "pub-client-id.apps.googleusercontent.com")
+
+    async def fake_pub_google(cred: str, cid: str):
+        return {"email": "cidadao.qualquer@gmail.com", "name": "João Cidadão", "email_verified": "true", "aud": cid, "sub": "g123"}
+
+    monkeypatch.setattr(pub_mod, "_verify_public_google_token", fake_pub_google)
+    g_cit = client.post("/api/public/auth/google", json={"credential": "fake-id-token"})
+    assert g_cit.status_code == 200
+    assert g_cit.json()["user"]["provider"] == "google"
+    assert client.get("/api/systems", headers={"Authorization": f"Bearer {g_cit.json()['token']}"}).status_code == 401
+
+    # 5. Citizen deletes their own review -> synced mention is also removed cleanly
+    assert client.delete(f"/api/public/reviews/{rev_data['id']}", headers=cit_headers).status_code == 204
+    mentions_after = client.get(f"/api/sentiment/mentions?system_id={target_sys['id']}", headers=admin_headers).json()
+    assert not any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in mentions_after)
+
+
+
 
 
 

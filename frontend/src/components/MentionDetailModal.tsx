@@ -28,10 +28,16 @@ export function MentionDetailModal({ mention, parentPost, onClose }: Props) {
   const host = getDisplayHost(directUrl);
 
   const sourceBadge =
-    mention.source_connector === "apify_social" ||
-    mention.source_connector === "meta_api" ||
-    mention.source_connector === "youtube" ||
-    mention.source_connector === "x_api"
+    mention.source_connector === "portal_cidadao"
+      ? {
+          label: "Avaliação Direta (Loja Pública /avaliar)",
+          cls: "bg-cyan-100 text-cyan-900 border border-cyan-200",
+          hint: "Avaliação com estrelas e comentário enviada diretamente por um usuário autenticado na loja pública /avaliar.",
+        }
+      : mention.source_connector === "apify_social" ||
+        mention.source_connector === "meta_api" ||
+        mention.source_connector === "youtube" ||
+        mention.source_connector === "x_api"
       ? {
           label: "Coleta Direta da Plataforma",
           cls: "bg-emerald-100 text-emerald-800 border border-emerald-200",

@@ -22,9 +22,10 @@ class Settings(BaseSettings):
     app_name: str = "CidadãoPulse"
     database_url: str = f"sqlite:///{(DATA_DIR / 'cidadao_pulse.db').as_posix()}"
 
-    # Optional access password & Google (Gmail) OAuth for public/cloud deployment
+    # Optional access password & Google (Gmail) / Apple OAuth
     app_password: str = ""
     google_client_id: str = ""
+    apple_client_id: str = ""
     admin_google_emails: str = ""
     allowed_google_emails: str = ""
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
@@ -85,6 +86,7 @@ SETTING_KEYS: dict[str, tuple[str, bool]] = {
     "alert_email_to": ("alert_email_to", False),
     "app_password": ("app_password", True),
     "google_client_id": ("google_client_id", False),
+    "apple_client_id": ("apple_client_id", False),
     "admin_google_emails": ("admin_google_emails", False),
     "allowed_google_emails": ("allowed_google_emails", False),
 }
