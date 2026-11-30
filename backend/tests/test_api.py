@@ -720,15 +720,76 @@ def test_public_citizen_store_reviews_feed_sentiment_and_isolate_admin(client: T
     assert rev_data["stars"] == 2
     assert rev_data["sentiment"] == "negativo"
 
-    # 3. Verify review appears in public detail AND in admin's Sentiment Monitor!
+    # 3. Verify strict methodological separation:
+    #    - Store detail reflects PURELY citizen reviews (not mixed with external press/social)
+    #    - External scope (default!) MUST NOT be contaminated by store reviews
+    #    - Store scope MUST contain the review & exact star average
     detail = client.get(f"/api/public/systems/{target_sys['slug']}", headers=cit_headers).json()
-    assert detail["citizen_reviews_count"] >= 1
+    assert detail["citizen_reviews_count"] == 1
+    assert detail["total_evaluations"] == 1
+    assert detail["stars"] == 2.0
     assert detail["my_review"]["id"] == rev_data["id"]
 
     admin_login = client.post("/api/auth/login", json={"password": "admin-only-pass-2026"}).json()
     admin_headers = {"Authorization": f"Bearer {admin_login['token']}"}
-    mentions = client.get(f"/api/sentiment/mentions?system_id={target_sys['id']}", headers=admin_headers).json()
-    assert any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in mentions)
+
+    # External scope MUST exclude portal_cidadao (zero contamination!)
+    ext_mentions = client.get(
+        f"/api/sentiment/mentions?system_id={target_sys['id']}&source_scope=external",
+        headers=admin_headers,
+    ).json()
+    assert not any(m["source_connector"] == "portal_cidadao" for m in ext_mentions)
+
+    # Store scope MUST contain Maria's review ONLY
+    store_mentions = client.get(
+        f"/api/sentiment/mentions?system_id={target_sys['id']}&source_scope=store",
+        headers=admin_headers,
+    ).json()
+    assert any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in store_mentions)
+    assert all(m["source_connector"] == "portal_cidadao" for m in store_mentions)
+
+    # Overview, Temporal, Problems & Star Ratings separated cleanly between external vs store
+    store_ov = client.get(
+        f"/api/sentiment/overview?system_id={target_sys['id']}&source_scope=store",
+        headers=admin_headers,
+    ).json()
+    assert store_ov["source_scope"] == "store"
+    assert store_ov["total_mentions"] == 1
+    assert store_ov["negative_count"] == 1
+
+    store_stars = client.get(
+        f"/api/sentiment/star-ratings?system_id={target_sys['id']}&source_scope=store&use_ai=false",
+        headers=admin_headers,
+    ).json()
+    assert len(store_stars) == 1
+    assert store_stars[0]["source_scope"] == "store"
+    assert store_stars[0]["stars"] == 2.0
+    assert store_stars[0]["store_count"] == 1
+    assert store_stars[0]["news_count"] == 0
+    assert store_stars[0]["social_count"] == 0
+
+    ext_stars = client.get(
+        f"/api/sentiment/star-ratings?system_id={target_sys['id']}&source_scope=external&use_ai=false",
+        headers=admin_headers,
+    ).json()
+    assert len(ext_stars) == 1
+    assert ext_stars[0]["source_scope"] == "external"
+    assert ext_stars[0]["store_count"] == 0
+
+    store_temp = client.get(
+        f"/api/sentiment/temporal?system_id={target_sys['id']}&days=30&source_scope=store",
+        headers=admin_headers,
+    ).json()
+    assert store_temp["source_scope"] == "store"
+    assert store_temp["current"]["total_mentions"] == 1
+
+    store_probs = client.get(
+        f"/api/sentiment/problems?system_id={target_sys['id']}&source_scope=store&use_ai=false",
+        headers=admin_headers,
+    ).json()
+    assert store_probs["source_scope"] == "store"
+    assert store_probs["total_mentions_analyzed"] == 1
+    assert store_probs["problems_count"] >= 1
 
     # 4. Citizen can also sign in with ANY Gmail via /api/public/auth/google
     import app.routers.public_store as pub_mod
@@ -783,7 +844,10 @@ def test_public_citizen_store_reviews_feed_sentiment_and_isolate_admin(client: T
 
     # 6. Citizen deletes their own review -> synced mention is also removed cleanly
     assert client.delete(f"/api/public/reviews/{rev_data['id']}", headers=cit_headers).status_code == 204
-    mentions_after = client.get(f"/api/sentiment/mentions?system_id={target_sys['id']}", headers=admin_headers).json()
+    mentions_after = client.get(
+        f"/api/sentiment/mentions?system_id={target_sys['id']}&source_scope=store",
+        headers=admin_headers,
+    ).json()
     assert not any(m["source_connector"] == "portal_cidadao" and m["author"] == "Maria Professora" for m in mentions_after)
 
 

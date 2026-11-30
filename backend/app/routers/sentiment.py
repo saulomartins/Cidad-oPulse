@@ -33,7 +33,7 @@ from app.services.monitor_runner import ingest_collected_mentions, run_sentiment
 from app.services.problem_analytics import build_problem_diagnostics
 from app.services.relevance import evaluate_mention_quality, evaluate_mention_relevance, strip_html
 from app.services.star_rating import build_project_star_ratings
-from app.services.temporal import build_temporal_analysis, mention_timestamp
+from app.services.temporal import build_temporal_analysis, filter_mentions_by_scope, mention_timestamp
 
 router = APIRouter(prefix="/api/sentiment", tags=["sentiment"])
 
@@ -74,12 +74,13 @@ def _serialize_mention(m: Mention, system_map: dict[int, str]) -> MentionOut:
 def get_sentiment_overview(
     system_id: int | None = Query(default=None),
     days: int | None = Query(default=None, ge=1, le=730),
+    source_scope: str = Query(default="external", pattern="^(external|store|all)$"),
     db: Session = Depends(get_db),
 ):
     q = db.query(Mention)
     if system_id is not None:
         q = q.filter(Mention.system_id == system_id)
-    mentions = q.order_by(Mention.collected_at.asc()).all()
+    mentions = filter_mentions_by_scope(q.order_by(Mention.collected_at.asc()).all(), source_scope)
     if days is not None:
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         mentions = [m for m in mentions if mention_timestamp(m) >= cutoff]
@@ -120,6 +121,7 @@ def get_sentiment_overview(
     ]
 
     return SentimentOverview(
+        source_scope=source_scope,
         total_mentions=total,
         positive_count=pos,
         neutral_count=neu,
@@ -137,9 +139,10 @@ def get_sentiment_overview(
 def get_temporal_analysis(
     system_id: int | None = Query(default=None),
     days: int = Query(default=30, ge=1, le=730),
+    source_scope: str = Query(default="external", pattern="^(external|store|all)$"),
     db: Session = Depends(get_db),
 ):
-    return build_temporal_analysis(db, system_id=system_id, days=days)
+    return build_temporal_analysis(db, system_id=system_id, days=days, source_scope=source_scope)
 
 
 @router.get("/mentions", response_model=list[MentionOut])
@@ -147,6 +150,7 @@ def list_mentions(
     system_id: int | None = Query(default=None),
     sentiment: str | None = Query(default=None),
     platform: str | None = Query(default=None),
+    source_scope: str = Query(default="external", pattern="^(external|store|all)$"),
     days: int | None = Query(default=None, ge=1, le=730),
     crisis_only: bool = Query(default=False),
     search: str | None = Query(default=None),
@@ -156,6 +160,10 @@ def list_mentions(
     q = db.query(Mention)
     if system_id is not None:
         q = q.filter(Mention.system_id == system_id)
+    if source_scope == "external":
+        q = q.filter(Mention.source_connector != "portal_cidadao", Mention.platform != "portal_cidadao")
+    elif source_scope == "store":
+        q = q.filter((Mention.source_connector == "portal_cidadao") | (Mention.platform == "portal_cidadao"))
     if sentiment:
         q = q.filter(Mention.sentiment == sentiment)
     if platform:
@@ -271,12 +279,18 @@ def cleanup_irrelevant_mentions(
 async def get_problem_diagnostics(
     system_id: int | None = Query(default=None),
     days: int | None = Query(default=365, ge=1, le=730),
-    channel_group: str = Query(default="all", pattern="^(all|instagram_facebook|redes_sociais|internet)$"),
+    channel_group: str = Query(default="all", pattern="^(all|instagram_facebook|redes_sociais|internet|portal_cidadao)$"),
+    source_scope: str = Query(default="external", pattern="^(external|store|all)$"),
     use_ai: bool = Query(default=True),
     db: Session = Depends(get_db),
 ):
     return await build_problem_diagnostics(
-        db, system_id=system_id, days=days, channel_group=channel_group, use_ai=use_ai
+        db,
+        system_id=system_id,
+        days=days,
+        channel_group=channel_group,
+        use_ai=use_ai,
+        source_scope=source_scope,
     )
 
 
@@ -284,12 +298,18 @@ async def get_problem_diagnostics(
 async def get_project_star_ratings(
     system_id: int | None = Query(default=None),
     days: int | None = Query(default=None, ge=1, le=730),
+    source_scope: str = Query(default="external", pattern="^(external|store|all)$"),
     use_ai: bool = Query(default=True),
     refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
     return await build_project_star_ratings(
-        db, system_id=system_id, days=days, use_ai=use_ai, refresh=refresh
+        db,
+        system_id=system_id,
+        days=days,
+        use_ai=use_ai,
+        refresh=refresh,
+        source_scope=source_scope,
     )
 
 

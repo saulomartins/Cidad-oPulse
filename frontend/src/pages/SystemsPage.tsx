@@ -22,6 +22,7 @@ import { StarRow } from "../components/StarRatingCard";
 interface Props {
   systems: MonitoredSystem[];
   starRatings?: ProjectStarRating[];
+  storeStarRatings?: ProjectStarRating[];
   isAdmin?: boolean;
   onCreate: (payload: SystemPayload) => Promise<void>;
   onUpdate: (id: number, payload: SystemPayload) => Promise<void>;
@@ -37,6 +38,7 @@ interface Props {
 export function SystemsPage({
   systems,
   starRatings = [],
+  storeStarRatings = [],
   isAdmin = false,
   onCreate,
   onUpdate,
@@ -115,6 +117,7 @@ export function SystemsPage({
           const sentBusy = busyKey === `sent-${sys.id}`;
           const awardBusy = busyKey === `award-${sys.id}`;
           const sysRating = starRatings.find((r) => r.system_id === sys.id);
+          const storeRating = storeStarRatings.find((r) => r.system_id === sys.id);
           return (
             <div
               key={sys.id}
@@ -192,25 +195,57 @@ export function SystemsPage({
 
                 <p className="text-sm leading-relaxed text-slate-700">{sys.description}</p>
 
-                {sysRating && (
-                  <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base font-extrabold text-slate-900">
-                          {sysRating.total_mentions > 0
+                {(sysRating || storeRating) && (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase text-indigo-800">
+                        <span className="inline-flex items-center gap-1">
+                          <Globe className="h-3 w-3" /> Redes Sociais &amp; Mídia
+                        </span>
+                        <span className="text-slate-500">{sysRating?.total_mentions ?? 0} menções</span>
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <span className="text-lg font-extrabold text-slate-900">
+                          {sysRating && sysRating.total_mentions > 0
                             ? sysRating.stars.toFixed(1).replace(".", ",")
                             : "—"}
                         </span>
-                        <StarRow stars={sysRating.stars} size="sm" />
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow-sm">
-                          {sysRating.rating_label}
+                        {sysRating && sysRating.total_mentions > 0 && (
+                          <StarRow stars={sysRating.stars} size="sm" />
+                        )}
+                      </div>
+                      {sysRating && (
+                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+                          {sysRating.rating_reason}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-cyan-200/80 bg-cyan-50/40 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase text-cyan-900">
+                        <span className="inline-flex items-center gap-1">
+                          <Store className="h-3 w-3" /> Loja Pública (/avaliar)
+                        </span>
+                        <span className="text-slate-500">
+                          {storeRating?.total_mentions ?? sys.store_reviews_count ?? 0} aval.
                         </span>
                       </div>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        {sysRating.total_mentions} avaliações
-                      </span>
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <span className="text-lg font-extrabold text-slate-900">
+                          {storeRating && storeRating.total_mentions > 0
+                            ? storeRating.stars.toFixed(1).replace(".", ",")
+                            : "—"}
+                        </span>
+                        {storeRating && storeRating.total_mentions > 0 && (
+                          <StarRow stars={storeRating.stars} size="sm" />
+                        )}
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+                        {storeRating && storeRating.total_mentions > 0
+                          ? storeRating.rating_reason
+                          : "Sem avaliações diretas na loja /avaliar ainda."}
+                      </p>
                     </div>
-                    <p className="mt-1.5 leading-relaxed text-slate-700">{sysRating.rating_reason}</p>
                   </div>
                 )}
 

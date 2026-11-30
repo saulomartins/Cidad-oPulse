@@ -38,6 +38,24 @@ def mention_timestamp(m: Mention) -> datetime:
     return dt or datetime.now(timezone.utc)
 
 
+def is_store_mention(m: Mention) -> bool:
+    """Return True if mention originated from our own public citizen storefront (/avaliar)."""
+    return (
+        (getattr(m, "source_connector", "") or "").lower() == "portal_cidadao"
+        or (getattr(m, "platform", "") or "").lower() == "portal_cidadao"
+    )
+
+
+def filter_mentions_by_scope(mentions: list[Mention], source_scope: str = "external") -> list[Mention]:
+    """Separate organic external social/media mentions from direct public store (/avaliar) reviews."""
+    scope = (source_scope or "external").lower()
+    if scope == "store":
+        return [m for m in mentions if is_store_mention(m)]
+    if scope == "external":
+        return [m for m in mentions if not is_store_mention(m)]
+    return mentions
+
+
 def _summarize_window(days: int, label: str, items: list[Mention]) -> dict[str, Any]:
     total = len(items)
     pos = sum(1 for m in items if m.sentiment == "positivo")
@@ -149,11 +167,22 @@ def _build_continuous_series(
     return granularity, series
 
 
-def _build_channel_groups(items: list[Mention]) -> list[dict[str, Any]]:
-    groups_def = [
-        ("redes_sociais", "Redes Sociais", lambda p: p in SOCIAL_PLATFORMS),
-        ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS),
-    ]
+def _build_channel_groups(items: list[Mention], source_scope: str = "external") -> list[dict[str, Any]]:
+    if source_scope == "store":
+        groups_def = [
+            ("portal_cidadao", "Loja Pública (/avaliar) — Usuários Diretos", lambda p: p == "portal_cidadao"),
+        ]
+    elif source_scope == "all":
+        groups_def = [
+            ("redes_sociais", "Redes Sociais", lambda p: p in SOCIAL_PLATFORMS),
+            ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS and p != "portal_cidadao"),
+            ("portal_cidadao", "Loja Pública (/avaliar)", lambda p: p == "portal_cidadao"),
+        ]
+    else:
+        groups_def = [
+            ("redes_sociais", "Redes Sociais", lambda p: p in SOCIAL_PLATFORMS),
+            ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS and p != "portal_cidadao"),
+        ]
     out: list[dict[str, Any]] = []
     for gid, label, pred in groups_def:
         subset = [m for m in items if pred((m.platform or "web").lower())]
@@ -183,9 +212,11 @@ def build_temporal_analysis(
     db: Session,
     system_id: int | None = None,
     days: int = 30,
+    source_scope: str = "external",
 ) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     days = max(1, min(730, int(days)))
+    scope = source_scope if source_scope in {"external", "store", "all"} else "external"
 
     system_name = "Todos os sistemas"
     q = db.query(Mention)
@@ -195,7 +226,7 @@ def build_temporal_analysis(
         if sys_obj:
             system_name = sys_obj.name
 
-    all_mentions = q.all()
+    all_mentions = filter_mentions_by_scope(q.all(), scope)
 
     # Pre-compute timestamps once
     dated: list[tuple[datetime, Mention]] = [(mention_timestamp(m), m) for m in all_mentions]
@@ -238,7 +269,7 @@ def build_temporal_analysis(
         windows_summary.append(_summarize_window(win_days, win_lbl, win_items))
 
     granularity, series = _build_continuous_series(current_items, days, now)
-    channel_groups = _build_channel_groups(current_items)
+    channel_groups = _build_channel_groups(current_items, scope)
 
     topic_counter: Counter[str] = Counter()
     for m in current_items:
@@ -249,15 +280,27 @@ def build_temporal_analysis(
             pass
     top_topics = [{"topic": k, "count": v} for k, v in topic_counter.most_common(8)]
 
+    scope_desc = (
+        "na Loja Pública (/avaliar — avaliações diretas de usuários)"
+        if scope == "store"
+        else "nas redes sociais e imprensa (visão externa sem contaminação da loja)"
+        if scope == "external"
+        else "em todos os canais combinados (redes sociais, imprensa e loja pública)"
+    )
+
     # Narrative executive summary in PT-BR
     if current_summary["total_mentions"] == 0:
-        narrative = (
-            f"Nenhuma menção encontrada para {system_name} nos últimos {period_lbl}. "
-            f"Use o botão 'Coletar período selecionado' para pesquisar dados históricos nesta janela."
-        )
+        if scope == "store":
+            narrative = (
+                f"Nenhuma avaliação direta na Loja Pública (/avaliar) encontrada para {system_name} nos últimos {period_lbl}. "
+                f"Compartilhe o link /avaliar com usuários do sistema para iniciar a série histórica da loja."
+            )
+        else:
+            narrative = (
+                f"Nenhuma menção externa (redes sociais/imprensa) encontrada para {system_name} nos últimos {period_lbl}. "
+                f"Use o botão 'Coletar período selecionado' para pesquisar dados históricos nesta janela."
+            )
     else:
-        social_cnt = channel_groups[0]["total_mentions"]
-        web_cnt = channel_groups[1]["total_mentions"]
         tone = (
             "percepção predominantemente positiva"
             if current_summary["sentiment_index"] >= 65
@@ -276,13 +319,22 @@ def build_temporal_analysis(
             if current_summary["crisis_count"] > 0
             else ""
         )
-        narrative = (
-            f"Nos últimos {period_lbl}, {system_name} registrou {current_summary['total_mentions']} menções "
-            f"({social_cnt} em redes sociais e {web_cnt} na internet/notícias), com Índice de Sentimento "
-            f"{current_summary['sentiment_index']}/100 — {tone}{delta_txt}{crisis_txt}"
-        )
+        if scope == "store":
+            narrative = (
+                f"Nos últimos {period_lbl}, {system_name} recebeu {current_summary['total_mentions']} avaliação(ões) direta(s) "
+                f"{scope_desc}, com Índice de Sentimento {current_summary['sentiment_index']}/100 — {tone}{delta_txt}{crisis_txt}"
+            )
+        else:
+            social_cnt = channel_groups[0]["total_mentions"] if len(channel_groups) > 0 else 0
+            web_cnt = channel_groups[1]["total_mentions"] if len(channel_groups) > 1 else 0
+            narrative = (
+                f"Nos últimos {period_lbl}, {system_name} registrou {current_summary['total_mentions']} menções "
+                f"{scope_desc} ({social_cnt} em redes sociais e {web_cnt} na internet/notícias), com Índice de Sentimento "
+                f"{current_summary['sentiment_index']}/100 — {tone}{delta_txt}{crisis_txt}"
+            )
 
     return {
+        "source_scope": scope,
         "system_id": system_id,
         "system_name": system_name,
         "period_days": days,

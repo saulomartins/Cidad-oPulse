@@ -5,6 +5,7 @@ import {
   Award,
   Cpu,
   FolderKanban,
+  Globe,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -36,6 +37,8 @@ interface Props {
   systems: MonitoredSystem[];
   selectedProjectId: number | null;
   onSelectProject: (projectId: number | null) => void;
+  sourceScope: "external" | "store";
+  onChangeSourceScope: (scope: "external" | "store") => void;
   authRequired?: boolean;
   authRole?: "admin" | "editor" | "viewer" | "anonymous";
   authLabel?: string;
@@ -61,6 +64,8 @@ export function Layout({
   systems,
   selectedProjectId,
   onSelectProject,
+  sourceScope,
+  onChangeSourceScope,
   authRequired = false,
   authRole = "admin",
   authLabel = "",
@@ -69,6 +74,7 @@ export function Layout({
 }: Props) {
   const activeProject = systems.find((s) => s.id === selectedProjectId) || null;
   const visibleNavItems = NAV_ITEMS.filter((item) => item.id !== "settings" || authRole === "admin");
+  const showScopeSwitcher = ["dashboard", "sentiment", "temporal", "problems"].includes(activeTab);
 
   return (
     <div className="flex min-h-screen bg-slate-50">
@@ -226,6 +232,38 @@ export function Layout({
                 >
                   <X className="h-3 w-3" /> Ver todos
                 </button>
+              )}
+
+              {showScopeSwitcher && (
+                <div
+                  className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
+                  title="Análise separada sem contaminação: Redes Sociais/Imprensa (público externo orgânico) vs. Loja Pública /avaliar (usuários diretos)"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onChangeSourceScope("external")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+                      sourceScope === "external"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    Redes Sociais &amp; Mídia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSourceScope("store")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+                      sourceScope === "store"
+                        ? "bg-cyan-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Store className="h-3.5 w-3.5" />
+                    Loja Pública (/avaliar)
+                  </button>
+                </div>
               )}
             </div>
 

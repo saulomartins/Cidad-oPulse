@@ -12,6 +12,7 @@ import {
   Minus,
   RefreshCw,
   Share2,
+  Store,
   TrendingUp,
 } from "lucide-react";
 import {
@@ -35,6 +36,8 @@ import { buildFallbackSearchUrl, getDisplayHost, normalizeExternalUrl } from "..
 interface Props {
   systems: MonitoredSystem[];
   allMentions?: Mention[];
+  sourceScope: "external" | "store";
+  onChangeSourceScope: (scope: "external" | "store") => void;
   initialSystemId?: number | null;
   isAdmin?: boolean;
   onScanPeriod: (systemId: number | undefined, lookbackDays: number) => Promise<void>;
@@ -48,7 +51,16 @@ const PERIOD_OPTIONS = [
   { days: 365, label: "1 ano" },
 ];
 
-export function TemporalAnalysisPage({ systems, allMentions = [], initialSystemId, isAdmin = false, onScanPeriod }: Props) {
+export function TemporalAnalysisPage({
+  systems,
+  allMentions = [],
+  sourceScope,
+  onChangeSourceScope,
+  initialSystemId,
+  isAdmin = false,
+  onScanPeriod,
+}: Props) {
+  const isStoreScope = sourceScope === "store";
   const [selectedSystemId, setSelectedSystemId] = useState<string>(
     initialSystemId ? String(initialSystemId) : systems[0] ? String(systems[0].id) : ""
   );
@@ -69,15 +81,15 @@ export function TemporalAnalysisPage({ systems, allMentions = [], initialSystemI
     try {
       const sysNum = selectedSystemId ? Number(selectedSystemId) : undefined;
       const [temporalRes, mentionsRes] = await Promise.all([
-        api.getTemporalAnalysis(sysNum ?? null, days),
-        api.listMentions({ system_id: sysNum, days, limit: 50 }),
+        api.getTemporalAnalysis(sysNum ?? null, days, sourceScope),
+        api.listMentions({ system_id: sysNum, days, source_scope: sourceScope, limit: 50 }),
       ]);
       setAnalysis(temporalRes);
       setPeriodMentions(mentionsRes);
     } finally {
       setLoading(false);
     }
-  }, [selectedSystemId, days]);
+  }, [selectedSystemId, days, sourceScope]);
 
   useEffect(() => {
     loadData();
@@ -126,14 +138,41 @@ export function TemporalAnalysisPage({ systems, allMentions = [], initialSystemI
         <div>
           <h2 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
             <TrendingUp className="h-6 w-6 text-indigo-600" />
-            Análise Temporal de Sentimento
+            {isStoreScope
+              ? "Análise Temporal — Loja Pública (/avaliar)"
+              : "Análise Temporal — Redes Sociais & Imprensa"}
           </h2>
           <p className="text-sm text-slate-500">
-            Compare como seus sistemas estão nas redes sociais e na internet em janelas de 7 dias, 14 dias, 30 dias, 6 meses e 1 ano.
+            {isStoreScope
+              ? "Evolução isolada das avaliações diretas de usuários autenticados na loja /avaliar (7d, 14d, 30d, 6m e 1a)."
+              : "Evolução isolada da percepção orgânica nas redes sociais e imprensa (sem contaminação das avaliações da loja)."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => onChangeSourceScope("external")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                !isStoreScope ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Redes &amp; Mídia
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeSourceScope("store")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                isStoreScope ? "bg-cyan-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Store className="h-3.5 w-3.5" />
+              Loja (/avaliar)
+            </button>
+          </div>
+
           <select
             value={selectedSystemId}
             onChange={(e) => setSelectedSystemId(e.target.value)}
@@ -147,7 +186,7 @@ export function TemporalAnalysisPage({ systems, allMentions = [], initialSystemI
             ))}
           </select>
 
-          {isAdmin && (
+          {isAdmin && !isStoreScope && (
             <button
               onClick={handleScanPeriod}
               disabled={scanning}
@@ -341,7 +380,7 @@ export function TemporalAnalysisPage({ systems, allMentions = [], initialSystemI
           {/* Redes Sociais vs Internet Breakdown */}
           <div className="grid gap-4 md:grid-cols-2">
             {analysis.channel_groups.map((grp) => {
-              const Icon = grp.group === "redes_sociais" ? Share2 : Globe;
+              const Icon = grp.group === "portal_cidadao" ? Store : grp.group === "redes_sociais" ? Share2 : Globe;
               return (
                 <div key={grp.group} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <div className="flex items-center justify-between">

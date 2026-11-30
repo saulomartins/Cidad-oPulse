@@ -19,7 +19,7 @@ from app.config import env_settings, get_runtime_config
 from app.database import get_db
 from app.models import AppSetting, CitizenReview, CitizenUser, Mention, MonitoredSystem
 from app.services.sentiment import analyze_mentions_batch
-from app.services.star_rating import _STAR_RATING_CACHE, _label_from_stars, _mention_to_star_int
+from app.services.star_rating import _STAR_RATING_CACHE, _label_from_stars
 
 logger = logging.getLogger(__name__)
 
@@ -139,37 +139,32 @@ def _serialize_review(rev: CitizenReview, current_user_id: int | None = None) ->
 
 
 def _compute_public_system_stats(db: Session, sys_obj: MonitoredSystem) -> dict[str, Any]:
-    """Compute public storefront star average & 5..1 distribution combining citizen reviews + mentions."""
+    """Compute public storefront star average & 5..1 distribution PURELY from direct CitizenReview entries.
+
+    Kept strictly separated from external social media / press mentions to prevent cross-contamination
+    between active storefront users and organic external public perception.
+    """
     reviews = (
         db.query(CitizenReview)
         .filter(CitizenReview.system_id == sys_obj.id)
         .order_by(CitizenReview.updated_at.desc())
         .all()
     )
-    mentions = db.query(Mention).filter(Mention.system_id == sys_obj.id).all()
 
-    # Citizen reviews directly carry explicit 1..5 stars; other mentions map sentiment -> 1..5
     star_counts = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
-    review_mention_ids = {r.mention_id for r in reviews if r.mention_id}
-
     for r in reviews:
         st = max(1, min(5, int(r.stars)))
         star_counts[st] += 1
 
-    for m in mentions:
-        if m.id in review_mention_ids:
-            continue
-        star_counts[_mention_to_star_int(m)] += 1
-
-    total_all = sum(star_counts.values())
-    avg_stars = round(sum(k * v for k, v in star_counts.items()) / total_all, 1) if total_all else 0.0
-    citizen_avg = round(sum(r.stars for r in reviews) / len(reviews), 1) if reviews else None
+    total_reviews = len(reviews)
+    avg_stars = round(sum(r.stars for r in reviews) / total_reviews, 1) if total_reviews else 0.0
+    citizen_avg = avg_stars if total_reviews else None
 
     distribution = [
         {
             "stars": st,
             "count": star_counts[st],
-            "pct": round(star_counts[st] / total_all * 100, 1) if total_all else 0.0,
+            "pct": round(star_counts[st] / total_reviews * 100, 1) if total_reviews else 0.0,
         }
         for st in (5, 4, 3, 2, 1)
     ]
@@ -192,9 +187,9 @@ def _compute_public_system_stats(db: Session, sys_obj: MonitoredSystem) -> dict[
         "uses_ai": sys_obj.uses_ai,
         "urls": urls[:4],
         "stars": avg_stars,
-        "rating_label": _label_from_stars(avg_stars, total_all),
-        "total_evaluations": total_all,
-        "citizen_reviews_count": len(reviews),
+        "rating_label": _label_from_stars(avg_stars, total_reviews),
+        "total_evaluations": total_reviews,
+        "citizen_reviews_count": total_reviews,
         "citizen_avg_stars": citizen_avg,
         "star_distribution": distribution,
     }

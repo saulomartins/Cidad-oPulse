@@ -9,7 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import AwardOpportunity, Mention, MonitoredSystem
+from app.models import AwardOpportunity, CitizenReview, Mention, MonitoredSystem
 from app.schemas import SystemCreate, SystemOut, SystemUpdate
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
@@ -22,9 +22,19 @@ def _slugify(text: str) -> str:
 
 
 def _serialize_system(db: Session, sys_obj: MonitoredSystem) -> SystemOut:
+    # External mentions ONLY (Redes Sociais & Imprensa) — never mixed with store reviews
     mentions_count, avg_sent = (
         db.query(func.count(Mention.id), func.avg(Mention.sentiment_score))
-        .filter(Mention.system_id == sys_obj.id)
+        .filter(
+            Mention.system_id == sys_obj.id,
+            Mention.source_connector != "portal_cidadao",
+            Mention.platform != "portal_cidadao",
+        )
+        .first()
+    )
+    store_count, store_avg = (
+        db.query(func.count(CitizenReview.id), func.avg(CitizenReview.stars))
+        .filter(CitizenReview.system_id == sys_obj.id)
         .first()
     )
     awards_count = (
@@ -71,6 +81,8 @@ def _serialize_system(db: Session, sys_obj: MonitoredSystem) -> SystemOut:
         updated_at=sys_obj.updated_at,
         mentions_count=int(mentions_count or 0),
         avg_sentiment=round(float(avg_sent or 0.0), 2),
+        store_reviews_count=int(store_count or 0),
+        store_avg_stars=round(float(store_avg), 1) if store_count else None,
         awards_count=int(awards_count),
     )
 

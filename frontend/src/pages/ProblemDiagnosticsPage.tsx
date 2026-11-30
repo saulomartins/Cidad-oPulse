@@ -5,11 +5,13 @@ import {
   ArrowUpRight,
   ExternalLink,
   Eye,
+  Globe,
   Lightbulb,
   Loader2,
   MessageSquarePlus,
   Minus,
   Sparkles,
+  Store,
   Wrench,
 } from "lucide-react";
 import {
@@ -33,6 +35,8 @@ interface Props {
   systems: MonitoredSystem[];
   mentions: Mention[];
   settings: AppSettings | null;
+  sourceScope: "external" | "store";
+  onChangeSourceScope: (scope: "external" | "store") => void;
   initialSystemId?: number | null;
   isAdmin?: boolean;
   onRefreshAll: () => Promise<void>;
@@ -57,11 +61,14 @@ export function ProblemDiagnosticsPage({
   systems,
   mentions,
   settings,
+  sourceScope,
+  onChangeSourceScope,
   initialSystemId,
   isAdmin = false,
   onRefreshAll,
   onToast,
 }: Props) {
+  const isStoreScope = sourceScope === "store";
   const [selectedSystemId, setSelectedSystemId] = useState<string>(
     initialSystemId ? String(initialSystemId) : systems[0] ? String(systems[0].id) : ""
   );
@@ -82,14 +89,15 @@ export function ProblemDiagnosticsPage({
       const res = await api.getProblemDiagnostics({
         systemId: selectedSystemId ? Number(selectedSystemId) : null,
         days: days ? Number(days) : null,
-        channelGroup,
+        channelGroup: sourceScope === "store" ? "portal_cidadao" : channelGroup,
+        sourceScope,
         useAi: true,
       });
       setData(res);
     } finally {
       setLoading(false);
     }
-  }, [selectedSystemId, days, channelGroup]);
+  }, [selectedSystemId, days, channelGroup, sourceScope]);
 
   useEffect(() => {
     loadDiagnostics();
@@ -138,22 +146,51 @@ export function ProblemDiagnosticsPage({
         <div>
           <h2 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
             <AlertOctagon className="h-6 w-6 text-rose-600" />
-            Diagnóstico de Problemas & Dores dos Usuários
+            {isStoreScope
+              ? "Diagnóstico de Dores — Loja Pública (/avaliar)"
+              : "Diagnóstico de Dores — Redes Sociais & Internet"}
           </h2>
           <p className="text-sm text-slate-500">
-            Agrupa reclamações e comentários (Instagram, Facebook e Web) nos problemas reais que mais incomodam os cidadãos.
+            {isStoreScope
+              ? "Agrupa bugs, barreiras de acesso e sugestões relatados diretamente por usuários na Loja Pública (/avaliar)."
+              : "Agrupa reclamações e comentários externos (Instagram, Facebook e Web) nos problemas reais que mais incomodam os cidadãos — isolado da loja."}
           </p>
         </div>
 
-        {isAdmin && (
-          <button
-            onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
-          >
-            <MessageSquarePlus className="h-4 w-4" />
-            Coletar / Importar Comentários (IG & FB)
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => onChangeSourceScope("external")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                !isStoreScope ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Redes &amp; Mídia
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeSourceScope("store")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                isStoreScope ? "bg-cyan-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Store className="h-3.5 w-3.5" />
+              Loja (/avaliar)
+            </button>
+          </div>
+
+          {isAdmin && !isStoreScope && (
+            <button
+              onClick={() => setImportOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+            >
+              <MessageSquarePlus className="h-4 w-4" />
+              Coletar / Importar Comentários (IG &amp; FB)
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filters */}
@@ -171,16 +208,23 @@ export function ProblemDiagnosticsPage({
           ))}
         </select>
 
-        <select
-          value={channelGroup}
-          onChange={(e) => setChannelGroup(e.target.value)}
-          className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium"
-        >
-          <option value="all">Todos os canais (Redes Sociais + Internet)</option>
-          <option value="instagram_facebook">Somente Instagram & Facebook</option>
-          <option value="redes_sociais">Todas as Redes Sociais (IG, FB, X, YT, Reddit)</option>
-          <option value="internet">Somente Internet, Notícias & Portais</option>
-        </select>
+        {isStoreScope ? (
+          <div className="flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50/70 px-3 py-2 text-sm font-semibold text-cyan-900">
+            <Store className="h-4 w-4 text-cyan-700" />
+            Origem fixa: Loja Pública (/avaliar)
+          </div>
+        ) : (
+          <select
+            value={channelGroup}
+            onChange={(e) => setChannelGroup(e.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium"
+          >
+            <option value="all">Todos os canais externos (Redes Sociais + Internet)</option>
+            <option value="instagram_facebook">Somente Instagram & Facebook</option>
+            <option value="redes_sociais">Todas as Redes Sociais (IG, FB, X, YT, Reddit)</option>
+            <option value="internet">Somente Internet, Notícias & Portais</option>
+          </select>
+        )}
 
         <select
           value={days}

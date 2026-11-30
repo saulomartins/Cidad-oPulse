@@ -44,11 +44,16 @@ function ManagementApp() {
   const [authLabel, setAuthLabel] = useState<string>("");
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [focusedSystemId, setFocusedSystemId] = useState<number | null>(null);
+  const [sourceScope, setSourceScope] = useState<"external" | "store">("external");
   const [systems, setSystems] = useState<MonitoredSystem[]>([]);
   const [overview, setOverview] = useState<SentimentOverview | null>(null);
+  const [externalOverview, setExternalOverview] = useState<SentimentOverview | null>(null);
+  const [storeOverview, setStoreOverview] = useState<SentimentOverview | null>(null);
   const [mentions, setMentions] = useState<Mention[]>([]);
   const [awards, setAwards] = useState<AwardOpportunity[]>([]);
   const [starRatings, setStarRatings] = useState<ProjectStarRating[]>([]);
+  const [externalStarRatings, setExternalStarRatings] = useState<ProjectStarRating[]>([]);
+  const [storeStarRatings, setStoreStarRatings] = useState<ProjectStarRating[]>([]);
   const [refreshingStarSystemId, setRefreshingStarSystemId] = useState<number | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [connectors, setConnectors] = useState<ConnectorStatus[]>([]);
@@ -80,23 +85,43 @@ function ManagementApp() {
       setError(null);
       const sysFilter = focusedSystemId ?? undefined;
       const isAdmin = authRole === "admin";
-      const [sys, ov, men, aw, jobList, ratingsList, adminData] = await Promise.all([
+      const [
+        sys,
+        extOv,
+        stoOv,
+        men,
+        aw,
+        jobList,
+        extRatings,
+        stoRatings,
+        adminData,
+      ] = await Promise.all([
         api.listSystems(),
-        api.getSentimentOverview(sysFilter),
-        api.listMentions({ system_id: sysFilter, limit: 200 }),
+        api.getSentimentOverview(sysFilter, undefined, "external"),
+        api.getSentimentOverview(sysFilter, undefined, "store"),
+        api.listMentions({ system_id: sysFilter, source_scope: sourceScope, limit: 200 }),
         api.listAwards({ system_id: sysFilter }),
         api.listJobs(),
-        api.getStarRatings({ systemId: sysFilter, useAi: true }).catch(() => [] as ProjectStarRating[]),
+        api
+          .getStarRatings({ systemId: sysFilter, sourceScope: "external", useAi: true })
+          .catch(() => [] as ProjectStarRating[]),
+        api
+          .getStarRatings({ systemId: sysFilter, sourceScope: "store", useAi: true })
+          .catch(() => [] as ProjectStarRating[]),
         isAdmin
           ? Promise.all([api.getSettings(), api.listConnectors(), api.listNotificationLogs()])
           : Promise.resolve([null, [], []] as [AppSettings | null, ConnectorStatus[], NotificationLog[]]),
       ]);
       const [setCfg, conn, logs] = adminData;
       setSystems(sys);
-      setOverview(ov);
+      setExternalOverview(extOv);
+      setStoreOverview(stoOv);
+      setOverview(sourceScope === "store" ? stoOv : extOv);
       setMentions(men);
       setAwards(aw);
-      setStarRatings(ratingsList);
+      setExternalStarRatings(extRatings);
+      setStoreStarRatings(stoRatings);
+      setStarRatings(sourceScope === "store" ? stoRatings : extRatings);
       setSettings(setCfg);
       setConnectors(conn);
       setJobs(jobList);
@@ -104,7 +129,7 @@ function ManagementApp() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao conectar com o backend FastAPI.");
     }
-  }, [focusedSystemId, authRole]);
+  }, [focusedSystemId, sourceScope, authRole]);
 
   useEffect(() => {
     let active = true;
@@ -309,16 +334,26 @@ function ManagementApp() {
   const handleRefreshStarRating = async (systemId: number) => {
     setRefreshingStarSystemId(systemId);
     try {
-      const updated = await api.getStarRatings({ systemId, useAi: true, refresh: true });
+      const updated = await api.getStarRatings({
+        systemId,
+        sourceScope,
+        useAi: true,
+        refresh: true,
+      });
       if (updated.length > 0) {
         const fresh = updated[0];
-        setStarRatings((prev) =>
+        const updateList = (prev: ProjectStarRating[]) =>
           prev.some((r) => r.system_id === systemId)
             ? prev.map((r) => (r.system_id === systemId ? fresh : r))
-            : [...prev, fresh]
-        );
+            : [...prev, fresh];
+        setStarRatings(updateList);
+        if (sourceScope === "store") {
+          setStoreStarRatings(updateList);
+        } else {
+          setExternalStarRatings(updateList);
+        }
         showToast(
-          `Nota por estrelas de ${fresh.system_name} atualizada pela IA: ${fresh.stars.toFixed(1).replace(".", ",")}★ (${fresh.rating_label}).`
+          `Nota por estrelas (${sourceScope === "store" ? "Loja Pública" : "Redes Sociais & Mídia"}) de ${fresh.system_name} atualizada: ${fresh.stars.toFixed(1).replace(".", ",")}★ (${fresh.rating_label}).`
         );
       }
     } finally {
@@ -354,6 +389,8 @@ function ManagementApp() {
       systems={systems}
       selectedProjectId={focusedSystemId}
       onSelectProject={(id) => setFocusedSystemId(id)}
+      sourceScope={sourceScope}
+      onChangeSourceScope={(scope) => setSourceScope(scope)}
       authRequired={authRequired}
       authRole={authRole}
       authLabel={authLabel}
@@ -387,10 +424,16 @@ function ManagementApp() {
         <DashboardPage
           systems={systems}
           selectedProject={activeProject}
+          sourceScope={sourceScope}
+          onChangeSourceScope={(scope) => setSourceScope(scope)}
           overview={overview}
+          externalOverview={externalOverview}
+          storeOverview={storeOverview}
           mentions={mentions}
           awards={awards}
           starRatings={starRatings}
+          externalStarRatings={externalStarRatings}
+          storeStarRatings={storeStarRatings}
           refreshingStarSystemId={refreshingStarSystemId}
           isAdmin={authRole === "admin"}
           onRefreshStarRating={handleRefreshStarRating}
@@ -410,7 +453,8 @@ function ManagementApp() {
       {activeTab === "systems" && (
         <SystemsPage
           systems={systems}
-          starRatings={starRatings}
+          starRatings={externalStarRatings}
+          storeStarRatings={storeStarRatings}
           isAdmin={authRole === "admin"}
           onCreate={handleCreateSystem}
           onUpdate={handleUpdateSystem}
@@ -431,6 +475,8 @@ function ManagementApp() {
           systems={systems}
           mentions={mentions}
           overview={overview}
+          sourceScope={sourceScope}
+          onChangeSourceScope={(scope) => setSourceScope(scope)}
           initialSystemId={focusedSystemId}
           isAdmin={authRole === "admin"}
           onScan={(id) => handleRunSentiment(id)}
@@ -452,6 +498,8 @@ function ManagementApp() {
         <TemporalAnalysisPage
           systems={systems}
           allMentions={mentions}
+          sourceScope={sourceScope}
+          onChangeSourceScope={(scope) => setSourceScope(scope)}
           initialSystemId={focusedSystemId}
           isAdmin={authRole === "admin"}
           onScanPeriod={(sysId, lookbackDays) => handleRunSentiment(sysId, lookbackDays)}
@@ -463,6 +511,8 @@ function ManagementApp() {
           systems={systems}
           mentions={mentions}
           settings={settings}
+          sourceScope={sourceScope}
+          onChangeSourceScope={(scope) => setSourceScope(scope)}
           initialSystemId={focusedSystemId}
           isAdmin={authRole === "admin"}
           onRefreshAll={refreshAll}

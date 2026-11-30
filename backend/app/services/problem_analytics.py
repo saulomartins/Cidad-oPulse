@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import get_runtime_config
 from app.models import Mention, MonitoredSystem
 from app.services.gemini_client import call_gemini_interaction, extract_json_payload
-from app.services.temporal import SOCIAL_PLATFORMS, mention_timestamp
+from app.services.temporal import SOCIAL_PLATFORMS, filter_mentions_by_scope, mention_timestamp
 
 logger = logging.getLogger(__name__)
 
@@ -150,12 +150,14 @@ def _is_friction_item(m: Mention) -> bool:
 
 
 def _filter_by_channel_group(mentions: list[Mention], channel_group: str) -> list[Mention]:
+    if channel_group == "portal_cidadao":
+        return [m for m in mentions if (m.platform or "").lower() == "portal_cidadao"]
     if channel_group == "instagram_facebook":
         return [m for m in mentions if (m.platform or "").lower() in {"instagram", "facebook"}]
     if channel_group == "redes_sociais":
         return [m for m in mentions if (m.platform or "").lower() in SOCIAL_PLATFORMS]
     if channel_group == "internet":
-        return [m for m in mentions if (m.platform or "").lower() not in SOCIAL_PLATFORMS]
+        return [m for m in mentions if (m.platform or "").lower() not in SOCIAL_PLATFORMS and (m.platform or "").lower() != "portal_cidadao"]
     return mentions
 
 
@@ -196,6 +198,7 @@ def _build_local_clusters(
     current_friction: list[Mention],
     prev_friction: list[Mention],
     system_map: dict[int, str],
+    source_scope: str = "external",
 ) -> tuple[list[dict[str, Any]], str]:
     grouped: dict[str, list[Mention]] = defaultdict(list)
     for m in current_friction:
@@ -252,11 +255,21 @@ def _build_local_clusters(
     clusters.sort(key=lambda c: (_severity_rank(c["severity"]), c["mentions_count"]), reverse=True)
 
     if not clusters:
-        exec_summary = "Nenhum problema ou reclamação relevante detectado neste recorte. Continue coletando comentários do Instagram/Facebook e menções na web para manter o diagnóstico atualizado."
+        if source_scope == "store":
+            exec_summary = "Nenhum problema ou reclamação relevante detectado nas avaliações da Loja Pública (/avaliar) neste recorte."
+        else:
+            exec_summary = "Nenhum problema ou reclamação relevante detectado nas redes sociais e internet neste recorte. Continue coletando comentários do Instagram/Facebook e menções na web para manter o diagnóstico atualizado."
     else:
         top = clusters[0]
+        origin_label = (
+            "da Loja Pública (/avaliar — usuários diretos)"
+            if source_scope == "store"
+            else "das Redes Sociais e Internet (visão externa)"
+            if source_scope == "external"
+            else "de todos os canais"
+        )
         exec_summary = (
-            f"Foram identificados {len(clusters)} grupos de problemas a partir de {len(current_friction)} relatos/comentários de atrito. "
+            f"Foram identificados {len(clusters)} grupos de problemas a partir de {len(current_friction)} relatos/comentários de atrito {origin_label}. "
             f"A principal dor atual é \"{top['title']}\" ({top['mentions_count']} relato(s), {top['share_pct']}% das queixas, severidade {top['severity']})."
         )
 
@@ -268,6 +281,7 @@ async def _cluster_with_gemini(
     current_friction: list[Mention],
     system_map: dict[int, str],
     runtime_config: dict[str, Any],
+    source_scope: str = "external",
 ) -> tuple[list[dict[str, Any]] | None, str | None]:
     api_key = runtime_config.get("gemini_api_key", "")
     if not api_key or len(current_friction) < 2:
@@ -286,8 +300,14 @@ async def _cluster_with_gemini(
         for m in current_friction[:60]
     ]
 
+    audience_note = (
+        "AVALIAÇÕES DIRETAS DA LOJA PÚBLICA (/avaliar — usuários autenticados do sistema)"
+        if source_scope == "store"
+        else "COMENTÁRIOS E MENÇÕES EXTERNAS EM REDES SOCIAIS E INTERNET (percepção orgânica pública)"
+    )
+
     prompt = f"""Você é um especialista sênior em Produto Digital, UX e Engenharia de Sistemas Públicos.
-Analise os comentários e menções de usuários/cidadãos abaixo sobre "{system_name}" e agrupe os PROBLEMAS CONCRETOS que estão incomodando os usuários.
+Analise os relatos abaixo provenientes de {audience_note} sobre "{system_name}" e agrupe os PROBLEMAS CONCRETOS que estão incomodando os usuários.
 
 RELATOS COLETADOS:
 {json.dumps(payload_items, ensure_ascii=False)}
@@ -374,9 +394,11 @@ async def build_problem_diagnostics(
     days: int | None = 365,
     channel_group: str = "all",
     use_ai: bool = True,
+    source_scope: str = "external",
 ) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     runtime_config = get_runtime_config(db)
+    scope = source_scope if source_scope in {"external", "store", "all"} else "external"
 
     system_name = "Todos os sistemas"
     q = db.query(Mention)
@@ -386,7 +408,9 @@ async def build_problem_diagnostics(
         if sys_obj:
             system_name = sys_obj.name
 
-    all_mentions = _filter_by_channel_group(q.all(), channel_group)
+    scoped_mentions = filter_mentions_by_scope(q.all(), scope)
+    effective_channel_group = "portal_cidadao" if scope == "store" else channel_group
+    all_mentions = _filter_by_channel_group(scoped_mentions, effective_channel_group)
     system_map = {s.id: s.name for s in db.query(MonitoredSystem.id, MonitoredSystem.name).all()}
 
     if days is not None:
@@ -407,13 +431,15 @@ async def build_problem_diagnostics(
 
     if use_ai and runtime_config.get("gemini_api_key") and len(current_friction) >= 2:
         clusters, exec_summary = await _cluster_with_gemini(
-            system_name, current_friction, system_map, runtime_config
+            system_name, current_friction, system_map, runtime_config, source_scope=scope
         )
         if clusters:
             analyzed_mode = runtime_config.get("gemini_model", "gemini-4-hydrogen")
 
     if not clusters:
-        clusters, exec_summary = _build_local_clusters(current_friction, prev_friction, system_map)
+        clusters, exec_summary = _build_local_clusters(
+            current_friction, prev_friction, system_map, source_scope=scope
+        )
 
     plat_counts = Counter((m.platform or "web").lower() for m in current_friction)
     top_channel = plat_counts.most_common(1)[0][0] if plat_counts else "nenhum"
@@ -421,10 +447,11 @@ async def build_problem_diagnostics(
     comments_analyzed = sum(1 for m in current_items if (getattr(m, "content_type", "") == "comment"))
 
     return {
+        "source_scope": scope,
         "system_id": system_id,
         "system_name": system_name,
         "days": days,
-        "channel_group": channel_group,
+        "channel_group": effective_channel_group,
         "total_mentions_analyzed": len(current_items),
         "total_comments_analyzed": comments_analyzed,
         "total_friction_mentions": len(current_friction),

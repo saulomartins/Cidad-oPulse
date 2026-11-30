@@ -12,6 +12,7 @@ import type {
   ProblemDiagnostics,
   ProjectStarRating,
   SentimentOverview,
+  SourceScope,
   SystemPayload,
   TemporalAnalysis,
 } from "../types";
@@ -175,15 +176,20 @@ export const api = {
     request<void>(`/systems/${id}`, { method: "DELETE" }),
 
   // Sentiment
-  getSentimentOverview: (systemId?: number, days?: number) => {
+  getSentimentOverview: (systemId?: number, days?: number, sourceScope: SourceScope = "external") => {
     const qs = new URLSearchParams();
     if (systemId) qs.set("system_id", String(systemId));
     if (days) qs.set("days", String(days));
+    qs.set("source_scope", sourceScope);
     const q = qs.toString();
     return request<SentimentOverview>(`/sentiment/overview${q ? `?${q}` : ""}`);
   },
-  getTemporalAnalysis: (systemId?: number | null, days: number = 30) => {
-    const qs = new URLSearchParams({ days: String(days) });
+  getTemporalAnalysis: (
+    systemId?: number | null,
+    days: number = 30,
+    sourceScope: SourceScope = "external"
+  ) => {
+    const qs = new URLSearchParams({ days: String(days), source_scope: sourceScope });
     if (systemId) qs.set("system_id", String(systemId));
     return request<TemporalAnalysis>(`/sentiment/temporal?${qs.toString()}`);
   },
@@ -214,24 +220,28 @@ export const api = {
     systemId?: number | null;
     days?: number | null;
     channelGroup?: string;
+    sourceScope?: SourceScope;
     useAi?: boolean;
   }) => {
     const qs = new URLSearchParams();
     if (params.systemId) qs.set("system_id", String(params.systemId));
     if (params.days) qs.set("days", String(params.days));
     if (params.channelGroup) qs.set("channel_group", params.channelGroup);
+    if (params.sourceScope) qs.set("source_scope", params.sourceScope);
     if (params.useAi !== undefined) qs.set("use_ai", String(params.useAi));
     return request<ProblemDiagnostics>(`/sentiment/problems?${qs.toString()}`);
   },
   getStarRatings: (params?: {
     systemId?: number | null;
     days?: number | null;
+    sourceScope?: SourceScope;
     useAi?: boolean;
     refresh?: boolean;
   }) => {
     const qs = new URLSearchParams();
     if (params?.systemId) qs.set("system_id", String(params.systemId));
     if (params?.days) qs.set("days", String(params.days));
+    if (params?.sourceScope) qs.set("source_scope", params.sourceScope);
     if (params?.useAi !== undefined) qs.set("use_ai", String(params.useAi));
     if (params?.refresh) qs.set("refresh", "true");
     const q = qs.toString();

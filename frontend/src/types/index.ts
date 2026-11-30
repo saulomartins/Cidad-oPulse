@@ -2,6 +2,7 @@ export type SystemStage = "iniciativa" | "producao";
 export type AiUsage = "com_ia" | "sem_ia" | "hibrido";
 export type SentimentType = "positivo" | "neutro" | "negativo";
 export type PipelineStatus = "novo" | "analisando" | "inscrito" | "premiado" | "descartado";
+export type SourceScope = "external" | "store" | "all";
 
 export interface MonitoredSystem {
   id: number;
@@ -28,6 +29,8 @@ export interface MonitoredSystem {
   updated_at: string;
   mentions_count: number;
   avg_sentiment: number;
+  store_reviews_count?: number;
+  store_avg_stars?: number | null;
   awards_count: number;
 }
 
@@ -87,6 +90,7 @@ export interface SentimentTrendPoint {
 }
 
 export interface SentimentOverview {
+  source_scope?: SourceScope;
   total_mentions: number;
   positive_count: number;
   neutral_count: number;
@@ -137,6 +141,7 @@ export interface ChannelGroupSummary {
 }
 
 export interface TemporalAnalysis {
+  source_scope?: SourceScope;
   system_id: number | null;
   system_name: string;
   period_days: number;
@@ -188,6 +193,7 @@ export interface ProblemCluster {
 }
 
 export interface ProblemDiagnostics {
+  source_scope?: SourceScope;
   system_id: number | null;
   system_name: string;
   days: number | null;
@@ -305,6 +311,7 @@ export interface StarBucket {
 }
 
 export interface ProjectStarRating {
+  source_scope?: SourceScope;
   system_id: number;
   system_name: string;
   citizen_area: string;
@@ -318,6 +325,8 @@ export interface ProjectStarRating {
   news_count: number;
   social_stars: number | null;
   social_count: number;
+  store_stars?: number | null;
+  store_count?: number;
   star_distribution: StarBucket[];
   rating_reason: string;
   positive_drivers: string[];

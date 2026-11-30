@@ -61,6 +61,8 @@ class SystemOut(SystemBase):
     updated_at: datetime
     mentions_count: int = 0
     avg_sentiment: float = 0.0
+    store_reviews_count: int = 0
+    store_avg_stars: float | None = None
     awards_count: int = 0
 
 
@@ -102,6 +104,7 @@ class SentimentTrendPoint(BaseModel):
 
 
 class SentimentOverview(BaseModel):
+    source_scope: Literal["external", "store", "all"] = "external"
     total_mentions: int
     positive_count: int
     neutral_count: int
@@ -158,6 +161,7 @@ class ChannelGroupSummary(BaseModel):
 
 
 class TemporalAnalysisOut(BaseModel):
+    source_scope: Literal["external", "store", "all"] = "external"
     system_id: int | None
     system_name: str
     period_days: int
@@ -222,6 +226,7 @@ class ProblemClusterOut(BaseModel):
 
 
 class ProblemDiagnosticsOut(BaseModel):
+    source_scope: Literal["external", "store", "all"] = "external"
     system_id: int | None
     system_name: str
     days: int | None
@@ -382,6 +387,7 @@ class StarBucketOut(BaseModel):
 
 
 class ProjectStarRatingOut(BaseModel):
+    source_scope: Literal["external", "store", "all"] = "external"
     system_id: int
     system_name: str
     citizen_area: str
@@ -395,6 +401,8 @@ class ProjectStarRatingOut(BaseModel):
     news_count: int = 0
     social_stars: float | None = None
     social_count: int = 0
+    store_stars: float | None = None
+    store_count: int = 0
     star_distribution: list[StarBucketOut]
     rating_reason: str
     positive_drivers: list[str]

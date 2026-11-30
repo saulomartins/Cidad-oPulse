@@ -1,4 +1,4 @@
-import { RefreshCw, Sparkles, Star, ThumbsDown, ThumbsUp, Newspaper, MessageSquare } from "lucide-react";
+import { Globe, RefreshCw, Sparkles, Star, Store, ThumbsDown, ThumbsUp, Newspaper, MessageSquare } from "lucide-react";
 import type { ProjectStarRating } from "../types";
 
 export function StarRow({
@@ -55,8 +55,14 @@ export function StarRatingCard({
       ? "bg-amber-100 text-amber-800"
       : "bg-rose-100 text-rose-800";
 
+  const isStore = rating.source_scope === "store";
+
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-indigo-200">
+    <div
+      className={`rounded-2xl border bg-white p-5 shadow-sm transition ${
+        isStore ? "border-cyan-200 hover:border-cyan-300" : "border-slate-200 hover:border-indigo-200"
+      }`}
+    >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -75,16 +81,38 @@ export function StarRatingCard({
             <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeTone}`}>
               {rating.rating_label}
             </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                isStore ? "bg-cyan-100 text-cyan-900" : "bg-indigo-100 text-indigo-800"
+              }`}
+            >
+              {isStore ? (
+                <>
+                  <Store className="h-3 w-3" /> Loja Pública (/avaliar)
+                </>
+              ) : (
+                <>
+                  <Globe className="h-3 w-3" /> Redes Sociais &amp; Imprensa
+                </>
+              )}
+            </span>
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500">
-            {rating.citizen_area} • Classificação estilo loja de apps baseada em notícias e comentários reais
+            {rating.citizen_area} •{" "}
+            {isStore
+              ? "Nota direta de usuários autenticados na Loja Pública (/avaliar) — isolada das redes sociais"
+              : "Opinião orgânica externa (notícias, imprensa e comentários públicos) — sem contaminação da loja"}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-700">
             <Sparkles className="h-3 w-3" />
-            {rating.analyzed_by === "sentimento_calculado" ? "Cálculo de Sentimento" : `IA (${rating.analyzed_by})`}
+            {rating.analyzed_by === "nota_direta_loja"
+              ? "Média Direta dos Usuários"
+              : rating.analyzed_by === "sentimento_calculado"
+              ? "Cálculo de Sentimento"
+              : `IA (${rating.analyzed_by})`}
           </span>
           {onRefresh && (
             <button
@@ -143,20 +171,34 @@ export function StarRatingCard({
             );
           })}
 
-          {/* News vs Social Split */}
+          {/* Channel Breakdown Split (strictly respecting source_scope) */}
           <div className="mt-2.5 flex flex-wrap gap-2 pt-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
-              <Newspaper className="h-3 w-3 text-sky-600" />
-              Notícias:{" "}
-              {rating.news_stars !== null ? `${rating.news_stars.toFixed(1).replace(".", ",")}★ (${rating.news_count})` : "—"}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
-              <MessageSquare className="h-3 w-3 text-indigo-600" />
-              Redes &amp; Comentários:{" "}
-              {rating.social_stars !== null
-                ? `${rating.social_stars.toFixed(1).replace(".", ",")}★ (${rating.social_count})`
-                : "—"}
-            </span>
+            {isStore ? (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-2.5 py-1 font-semibold text-cyan-900">
+                <Store className="h-3 w-3 text-cyan-600" />
+                Avaliações Diretas da Loja:{" "}
+                {rating.store_stars !== null && rating.store_stars !== undefined
+                  ? `${rating.store_stars.toFixed(1).replace(".", ",")}★ (${rating.store_count ?? rating.total_mentions})`
+                  : "Sem avaliações ainda"}
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                  <Newspaper className="h-3 w-3 text-sky-600" />
+                  Notícias:{" "}
+                  {rating.news_stars !== null
+                    ? `${rating.news_stars.toFixed(1).replace(".", ",")}★ (${rating.news_count})`
+                    : "—"}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                  <MessageSquare className="h-3 w-3 text-indigo-600" />
+                  Redes Sociais (Orgânico):{" "}
+                  {rating.social_stars !== null
+                    ? `${rating.social_stars.toFixed(1).replace(".", ",")}★ (${rating.social_count})`
+                    : "—"}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </div>

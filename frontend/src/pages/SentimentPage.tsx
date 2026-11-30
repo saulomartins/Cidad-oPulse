@@ -6,11 +6,13 @@ import {
   ExternalLink,
   Eye,
   Filter,
+  Globe,
   Link2,
   Loader2,
   RefreshCw,
   Search,
   Sparkles,
+  Store,
   Trash2,
 } from "lucide-react";
 import type { Mention, MonitoredSystem, SentimentOverview } from "../types";
@@ -22,6 +24,8 @@ interface Props {
   systems: MonitoredSystem[];
   mentions: Mention[];
   overview: SentimentOverview | null;
+  sourceScope: "external" | "store";
+  onChangeSourceScope: (scope: "external" | "store") => void;
   initialSystemId?: number | null;
   isAdmin?: boolean;
   onScan: (systemId?: number) => Promise<void>;
@@ -33,12 +37,15 @@ export function SentimentPage({
   systems,
   mentions,
   overview,
+  sourceScope,
+  onChangeSourceScope,
   initialSystemId,
   isAdmin = false,
   onScan,
   onCleanupIrrelevant,
   onDeleteMention,
 }: Props) {
+  const isStoreScope = sourceScope === "store";
   const [selectedSystem, setSelectedSystem] = useState<string>(initialSystemId ? String(initialSystemId) : "");
   const [selectedSentiment, setSelectedSentiment] = useState<string>("");
   const [selectedPlatform, setSelectedPlatform] = useState<string>("");
@@ -101,35 +108,64 @@ export function SentimentPage({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-            Monitor de Sentimento — Internet & Redes Sociais
+            {isStoreScope
+              ? "Monitor de Sentimento — Loja Pública (/avaliar)"
+              : "Monitor de Sentimento — Redes Sociais & Imprensa"}
           </h2>
           <p className="text-sm text-slate-500">
-            Acompanhe o que cidadãos, imprensa e redes sociais estão falando sobre seus sistemas em tempo real.
+            {isStoreScope
+              ? "Análise de sentimento isolada das avaliações diretas de usuários autenticados na loja /avaliar (sem mistura com redes sociais)."
+              : "Percepção orgânica de cidadãos, imprensa e redes sociais sobre seus sistemas (100% isolada das avaliações da loja /avaliar)."}
           </p>
         </div>
 
-        {isAdmin && (
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
             <button
-              onClick={handleCleanup}
-              disabled={cleaning}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
-              title="Reavalia menções salvas e remove falsos positivos fora do contexto do sistema"
+              type="button"
+              onClick={() => onChangeSourceScope("external")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                !isStoreScope ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              {cleaning ? <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> : <Sparkles className="h-4 w-4 text-indigo-600" />}
-              Limpar irrelevantes
+              <Globe className="h-3.5 w-3.5" />
+              Redes Sociais &amp; Mídia
             </button>
-
             <button
-              onClick={handleScan}
-              disabled={scanning}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+              type="button"
+              onClick={() => onChangeSourceScope("store")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                isStoreScope ? "bg-cyan-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              {selectedSystem ? "Varrer Sistema Selecionado" : "Varrer Todos os Sistemas"}
+              <Store className="h-3.5 w-3.5" />
+              Loja Pública (/avaliar)
             </button>
           </div>
-        )}
+
+          {isAdmin && !isStoreScope && (
+            <>
+              <button
+                onClick={handleCleanup}
+                disabled={cleaning}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+                title="Reavalia menções salvas e remove falsos positivos fora do contexto do sistema"
+              >
+                {cleaning ? <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> : <Sparkles className="h-4 w-4 text-indigo-600" />}
+                Limpar irrelevantes
+              </button>
+
+              <button
+                onClick={handleScan}
+                disabled={scanning}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                {selectedSystem ? "Varrer Sistema Selecionado" : "Varrer Todos"}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Top Topics Strip */}
