@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import get_runtime_config
+from app.connectors.app_stores import fetch_official_store_ratings
 from app.models import CitizenReview, Mention, MonitoredSystem
 from app.services.gemini_client import call_gemini_interaction, extract_json_payload
 from app.services.sentiment import extract_explicit_store_stars
@@ -143,6 +144,62 @@ def _build_deterministic_explanation(
     return " ".join(parts), positive_summary, negative_summary, pos_drivers, neg_drivers
 
 
+def _build_official_store_gap_reason(
+    system_name: str,
+    external_stars: float,
+    total_mentions: int,
+    pos_count: int,
+    neu_count: int,
+    neg_count: int,
+    opinion_stars: float | None,
+    comments_stars: float | None,
+    official_store_stars: float | None,
+    official_store_ratings_count: int,
+) -> tuple[float | None, str]:
+    """Explain transparently WHY the Social/Press sentiment score differs from the official Google Play / App Store score."""
+    if official_store_stars is None or total_mentions == 0:
+        return None, ""
+
+    gap = round(external_stars - official_store_stars, 1)
+    neu_pct = round(neu_count / total_mentions * 100)
+    neg_pct = round(neg_count / total_mentions * 100)
+    ratings_str = (
+        f"{official_store_ratings_count:,}".replace(",", ".")
+        if official_store_ratings_count > 0
+        else "histórico total"
+    )
+
+    if abs(gap) < 0.4:
+        return (
+            gap,
+            f"A percepção nas redes sociais e mídia ({external_stars:.1f}★) está alinhada à nota oficial das lojas ({official_store_stars:.1f}★ em {ratings_str} avaliações), indicando consistência entre a satisfação acumulada e o que circula publicamente.",
+        )
+
+    reasons: list[str] = []
+    if gap < 0:
+        reasons.append(
+            f"Nas lojas oficiais (Google Play/App Store), {system_name} marca {official_store_stars:.1f}★ ({ratings_str} avaliações históricas, incluindo milhares de notas rápidas de 5★ sem texto), enquanto o recorte de redes sociais e mídia está em {external_stars:.1f}★ (Δ {gap:+.1f}★)."
+        )
+        if neu_pct >= 25 and opinion_stars is not None and opinion_stars > external_stars + 0.15:
+            reasons.append(
+                f"Parte relevante dessa diferença vem de {neu_count} item(ns) meramente informativos/tutoriais ({neu_pct}% neutros = 3★), que puxam a média para baixo; considerando apenas opiniões com polaridade positiva ou negativa, a nota sobe para {opinion_stars:.1f}★."
+            )
+        if neg_count > 0:
+            reasons.append(
+                f"Além disso, {neg_count} relato(s) negativo(s) ({neg_pct}%) — principalmente em comentários recentes escritos, onde usuários com problemas de acesso/uso tendem a se manifestar mais do que usuários satisfeitos — atuam como radar antecipado de atritos antes de impactarem a nota acumulada da loja."
+            )
+        elif comments_stars is not None and comments_stars < official_store_stars:
+            reasons.append(
+                f"Os comentários escritos recentes ({comments_stars:.1f}★) refletem dúvidas e pontos de melhoria pontuais, enquanto a nota da loja reflete a satisfação acumulada da base total."
+            )
+    else:
+        reasons.append(
+            f"A repercussão recente nas redes sociais e imprensa ({external_stars:.1f}★) está acima da nota histórica oficial das lojas ({official_store_stars:.1f}★ em {ratings_str} avaliações, Δ {gap:+.1f}★), impulsionada por cobertura positiva recente ({pos_count} positivo(s)), enquanto a loja ainda carrega avaliações mais antigas de versões anteriores."
+        )
+
+    return gap, " ".join(reasons)
+
+
 async def _rate_single_system(
     system: MonitoredSystem,
     mentions: list[Mention],
@@ -166,6 +223,7 @@ async def _rate_single_system(
     social_star_vals: list[int] = []
     posts_star_vals: list[int] = []
     comments_star_vals: list[int] = []
+    opinion_star_vals: list[int] = []
     store_star_vals: list[int] = []
     pos_count = 0
     neu_count = 0
@@ -179,8 +237,10 @@ async def _rate_single_system(
         star_counts[s_val] += 1
         if m.sentiment == "positivo":
             pos_count += 1
+            opinion_star_vals.append(s_val)
         elif m.sentiment == "negativo":
             neg_count += 1
+            opinion_star_vals.append(s_val)
         else:
             neu_count += 1
 
@@ -210,7 +270,22 @@ async def _rate_single_system(
     social_stars = round(sum(social_star_vals) / len(social_star_vals), 1) if social_star_vals else None
     posts_stars = round(sum(posts_star_vals) / len(posts_star_vals), 1) if posts_star_vals else None
     comments_stars = round(sum(comments_star_vals) / len(comments_star_vals), 1) if comments_star_vals else None
+    opinion_stars = round(sum(opinion_star_vals) / len(opinion_star_vals), 1) if opinion_star_vals else None
     store_stars = round(sum(store_star_vals) / len(store_star_vals), 1) if store_star_vals else None
+
+    # Fetch official aggregate store rating (Google Play / App Store) ONLY for external scope when URLs exist
+    official_meta = (
+        await fetch_official_store_ratings(system, refresh=refresh)
+        if source_scope == "external"
+        else {
+            "official_store_stars": None,
+            "official_store_ratings_count": 0,
+            "google_play_stars": None,
+            "google_play_ratings_count": 0,
+            "apple_store_stars": None,
+            "apple_store_ratings_count": 0,
+        }
+    )
 
     # Default deterministic explanation
     stars = math_stars
@@ -224,6 +299,18 @@ async def _rate_single_system(
         comments_stars=comments_stars,
         store_stars=store_stars,
         source_scope=source_scope,
+    )
+    official_store_gap, official_store_gap_reason = _build_official_store_gap_reason(
+        system.name,
+        stars,
+        total,
+        pos_count,
+        neu_count,
+        neg_count,
+        opinion_stars,
+        comments_stars,
+        official_meta["official_store_stars"],
+        official_meta["official_store_ratings_count"],
     )
     analyzed_by = "nota_direta_loja" if source_scope == "store" else "sentimento_calculado"
 
@@ -271,6 +358,8 @@ RESUMO NUMÉRICO DOS DADOS REAIS:
 - Média em notícias/imprensa: {f"{news_stars:.1f}★ ({len(news_star_vals)} itens)" if news_stars is not None else "sem notícias"}
 - Média em publicações de redes sociais: {f"{posts_stars:.1f}★ ({len(posts_star_vals)} posts)" if posts_stars is not None else "sem posts"}
 - Média em comentários & reviews de usuários (IG/FB/YT/Google Play/App Store): {f"{comments_stars:.1f}★ ({len(comments_star_vals)} comentários)" if comments_stars is not None else "sem comentários"}
+- Nota apenas considerando opiniões (excluindo neutros/tutoriais): {f"{opinion_stars:.1f}★ ({len(opinion_star_vals)} itens polarizados)" if opinion_stars is not None else "sem opiniões polarizadas"}
+- Nota OFICIAL acumulada nas lojas (Google Play/App Store): {f"{official_meta['official_store_stars']:.1f}★ ({official_meta['official_store_ratings_count']} avaliações totais na loja)" if official_meta['official_store_stars'] is not None else "não aplicável (sistema sem loja vinculada)"}
 - Média direta na Loja Pública (/avaliar): {f"{store_stars:.1f}★ ({len(store_star_vals)} avaliações)" if store_stars is not None else "não aplicável"}
 
 AMOSTRA DOS RELATOS REAIS:
@@ -279,6 +368,7 @@ AMOSTRA DOS RELATOS REAIS:
 REGRAS OBRIGATÓRIAS:
 - Dê uma nota coerente entre 1.0 e 5.0 (1 casa decimal). Se for escopo da Loja Pública, preserve exatamente {math_stars:.1f}.
 - Em "rating_reason", escreva 3 frases diretas e cristalinas em português explicando EXATAMENTE O PORQUÊ DESSA NOTA: mostre o contraste entre notícias/posts e os comentários reais dos usuários (quando houver) e cite os temas concretos (ex.: elogios à praticidade/IA vs. queixas de login/travamentos/instabilidade).
+- Se houver Nota OFICIAL acumulada nas lojas (Google Play/App Store), preencha "official_store_gap_reason" explicando em 2 a 3 frases objetivas POR QUE existe diferença entre a nota das redes/mídia e a nota oficial da loja (citando peso de matérias neutras/informativas, viés de reclamação em comentários recentes com texto vs. milhares de cliques 5★ sem texto na loja, e os problemas concretos citados). Caso contrário retorne "".
 - Liste de 1 a 3 "positive_drivers" (fatos concretos que elevaram a nota) e de 0 a 3 "negative_drivers" (críticas reais que puxaram a nota para baixo; se não houver críticas reais, retorne []).
 
 Retorne EXCLUSIVAMENTE um JSON válido:
@@ -288,6 +378,7 @@ Retorne EXCLUSIVAMENTE um JSON válido:
   "rating_reason": "Explicação clara de 2 a 3 frases dizendo exatamente por que o projeto recebeu essa nota.",
   "positive_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem notícias/comentários positivos (ou diga que não há positivos ainda).",
   "negative_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem notícias/comentários negativos (ou diga que não há negativos registrados).",
+  "official_store_gap_reason": "Explicação de 2 a 3 frases sobre por que a nota nas redes/mídia difere (ou alinha) da nota oficial da Google Play/App Store, ou vazio se não houver loja.",
   "positive_drivers": ["Ponto positivo concreto 1", "Ponto positivo concreto 2"],
   "negative_drivers": ["Ponto negativo/crítica real 1"]
 }}
@@ -318,6 +409,20 @@ Retorne EXCLUSIVAMENTE um JSON válido:
                 positive_summary = str(parsed.get("positive_summary")).strip()[:360]
             if parsed.get("negative_summary"):
                 negative_summary = str(parsed.get("negative_summary")).strip()[:360]
+            official_store_gap, official_store_gap_reason = _build_official_store_gap_reason(
+                system.name,
+                stars,
+                total,
+                pos_count,
+                neu_count,
+                neg_count,
+                opinion_stars,
+                comments_stars,
+                official_meta["official_store_stars"],
+                official_meta["official_store_ratings_count"],
+            )
+            if official_meta["official_store_stars"] is not None and parsed.get("official_store_gap_reason"):
+                official_store_gap_reason = str(parsed.get("official_store_gap_reason")).strip()[:650]
             raw_pos = parsed.get("positive_drivers")
             raw_neg = parsed.get("negative_drivers")
             if isinstance(raw_pos, list):
@@ -346,8 +451,18 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         "posts_count": len(posts_star_vals),
         "comments_stars": comments_stars,
         "comments_count": len(comments_star_vals),
+        "opinion_stars": opinion_stars,
+        "opinion_count": len(opinion_star_vals),
         "store_stars": store_stars,
         "store_count": len(store_star_vals),
+        "official_store_stars": official_meta["official_store_stars"],
+        "official_store_ratings_count": official_meta["official_store_ratings_count"],
+        "google_play_stars": official_meta["google_play_stars"],
+        "google_play_ratings_count": official_meta["google_play_ratings_count"],
+        "apple_store_stars": official_meta["apple_store_stars"],
+        "apple_store_ratings_count": official_meta["apple_store_ratings_count"],
+        "official_store_gap": official_store_gap,
+        "official_store_gap_reason": official_store_gap_reason,
         "star_distribution": distribution,
         "rating_reason": rating_reason,
         "positive_summary": positive_summary,

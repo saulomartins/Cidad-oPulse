@@ -136,6 +136,10 @@ def create_system(payload: SystemCreate, db: Session = Depends(get_db)):
     db.add(obj)
     db.commit()
     db.refresh(obj)
+    from app.services.star_rating import _STAR_RATING_CACHE
+
+    for k in [key for key in list(_STAR_RATING_CACHE.keys()) if key[0] == obj.id]:
+        _STAR_RATING_CACHE.pop(k, None)
     return _serialize_system(db, obj)
 
 
@@ -170,6 +174,10 @@ def update_system(system_id: int, payload: SystemUpdate, db: Session = Depends(g
 
     db.commit()
     db.refresh(obj)
+    from app.services.star_rating import _STAR_RATING_CACHE
+
+    for k in [key for key in list(_STAR_RATING_CACHE.keys()) if key[0] == obj.id]:
+        _STAR_RATING_CACHE.pop(k, None)
     return _serialize_system(db, obj)
 
 

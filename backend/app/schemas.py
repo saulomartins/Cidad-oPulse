@@ -412,8 +412,18 @@ class ProjectStarRatingOut(BaseModel):
     posts_count: int = 0
     comments_stars: float | None = None
     comments_count: int = 0
+    opinion_stars: float | None = None
+    opinion_count: int = 0
     store_stars: float | None = None
     store_count: int = 0
+    official_store_stars: float | None = None
+    official_store_ratings_count: int = 0
+    google_play_stars: float | None = None
+    google_play_ratings_count: int = 0
+    apple_store_stars: float | None = None
+    apple_store_ratings_count: int = 0
+    official_store_gap: float | None = None
+    official_store_gap_reason: str = ""
     star_distribution: list[StarBucketOut]
     rating_reason: str
     positive_summary: str = ""

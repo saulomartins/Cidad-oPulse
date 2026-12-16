@@ -337,8 +337,18 @@ export interface ProjectStarRating {
   posts_count?: number;
   comments_stars?: number | null;
   comments_count?: number;
+  opinion_stars?: number | null;
+  opinion_count?: number;
   store_stars?: number | null;
   store_count?: number;
+  official_store_stars?: number | null;
+  official_store_ratings_count?: number;
+  google_play_stars?: number | null;
+  google_play_ratings_count?: number;
+  apple_store_stars?: number | null;
+  apple_store_ratings_count?: number;
+  official_store_gap?: number | null;
+  official_store_gap_reason?: string;
   star_distribution: StarBucket[];
   rating_reason: string;
   positive_summary?: string;

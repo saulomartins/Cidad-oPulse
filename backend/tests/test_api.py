@@ -1084,6 +1084,27 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
     )
     assert ok_other_state is False
 
+    # 6. Official Store (4.5★) vs Social/Press (3.4★) gap explanation & neutral transparency
+    from app.services.star_rating import _build_official_store_gap_reason
+
+    gap, reason = _build_official_store_gap_reason(
+        system_name="Minha Escola MG",
+        external_stars=3.4,
+        total_mentions=20,
+        pos_count=6,
+        neu_count=10,
+        neg_count=4,
+        opinion_stars=4.0,
+        comments_stars=3.1,
+        official_store_stars=4.5,
+        official_store_ratings_count=12500,
+    )
+    assert gap == -1.1
+    assert "4.5★" in reason
+    assert "3.4★" in reason
+    assert "neutros" in reason.lower()
+    assert "4.0★" in reason
+
 
 
 

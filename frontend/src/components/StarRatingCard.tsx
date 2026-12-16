@@ -1,4 +1,4 @@
-import { Globe, Megaphone, RefreshCw, Sparkles, Star, Store, ThumbsDown, ThumbsUp, Newspaper, MessageSquare } from "lucide-react";
+import { Globe, Megaphone, RefreshCw, Scale, Smartphone, Sparkles, Star, Store, ThumbsDown, ThumbsUp, Newspaper, MessageSquare } from "lucide-react";
 import type { ProjectStarRating } from "../types";
 
 export function StarRow({
@@ -206,11 +206,75 @@ export function StarRatingCard({
                     ? `${rating.comments_stars.toFixed(1).replace(".", ",")}★ (${rating.comments_count ?? 0})`
                     : "—"}
                 </span>
+                {rating.neutral_count > 0 && rating.opinion_stars !== null && rating.opinion_stars !== undefined && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900"
+                    title={`Excluindo ${rating.neutral_count} notícia(s)/tutorial(is) meramente informativos (neutros = 3★), a nota considerando apenas opiniões positivas e negativas é ${rating.opinion_stars.toFixed(1).replace(".", ",")}★`}
+                  >
+                    <Scale className="h-3 w-3 text-amber-600" />
+                    Só opiniões (sem {rating.neutral_count} neutros):{" "}
+                    {rating.opinion_stars.toFixed(1).replace(".", ",")}★
+                  </span>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
+
+      {/* Official Google Play / Apple App Store Rating vs Social/Press Gap Comparison */}
+      {!isStore && rating.official_store_stars !== null && rating.official_store_stars !== undefined && (
+        <div className="mt-4 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50/70 via-white to-amber-50/60 p-3.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wide text-emerald-900">
+                <Smartphone className="h-3.5 w-3.5 text-emerald-700" />
+                Nota Oficial nas Lojas vs. Redes Sociais &amp; Mídia
+              </span>
+              {rating.google_play_stars !== null && rating.google_play_stars !== undefined && (
+                <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                  Google Play: {rating.google_play_stars.toFixed(1).replace(".", ",")}★
+                  {(rating.google_play_ratings_count ?? 0) > 0
+                    ? ` (${(rating.google_play_ratings_count ?? 0).toLocaleString("pt-BR")})`
+                    : ""}
+                </span>
+              )}
+              {rating.apple_store_stars !== null && rating.apple_store_stars !== undefined && (
+                <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
+                  App Store: {rating.apple_store_stars.toFixed(1).replace(".", ",")}★
+                  {(rating.apple_store_ratings_count ?? 0) > 0
+                    ? ` (${(rating.apple_store_ratings_count ?? 0).toLocaleString("pt-BR")})`
+                    : ""}
+                </span>
+              )}
+            </div>
+
+            {rating.official_store_gap !== null && rating.official_store_gap !== undefined && (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                  Math.abs(rating.official_store_gap) >= 0.5
+                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                    : "bg-emerald-100 text-emerald-800"
+                }`}
+              >
+                Lojas {rating.official_store_stars.toFixed(1).replace(".", ",")}★ vs. Redes{" "}
+                {rating.stars.toFixed(1).replace(".", ",")}★ (Δ{" "}
+                {rating.official_store_gap > 0
+                  ? `+${rating.official_store_gap.toFixed(1).replace(".", ",")}`
+                  : rating.official_store_gap.toFixed(1).replace(".", ",")}
+                ★)
+              </span>
+            )}
+          </div>
+
+          {rating.official_store_gap_reason && (
+            <p className="mt-2 leading-relaxed text-slate-800">
+              <strong className="text-slate-900">Por que existe essa diferença?</strong>{" "}
+              {rating.official_store_gap_reason}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* WHY THIS RATING (AI Explanation) */}
       <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs leading-relaxed text-slate-800">

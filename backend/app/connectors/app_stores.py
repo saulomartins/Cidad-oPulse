@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +18,10 @@ from app.services.relevance import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 6-hour in-memory TTL cache for official store ratings keyed by (tuple(play_ids), tuple(apple_ids))
+_OFFICIAL_STORE_CACHE: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[float, dict[str, Any]]] = {}
+_OFFICIAL_STORE_TTL_SECONDS = 6 * 3600
 
 
 def _extract_store_ids_from_urls(system) -> tuple[list[str], list[str]]:
@@ -52,6 +57,110 @@ def _extract_store_ids_from_urls(system) -> tuple[list[str], list[str]]:
                 apple_ids.append(m.group(1))
 
     return play_ids, apple_ids
+
+
+def _fetch_google_play_meta_sync(pkg: str) -> tuple[float | None, int]:
+    """Fetch official aggregate star score and total ratings count from Google Play (free, no key)."""
+    try:
+        from google_play_scraper import app as gp_app
+    except ImportError:
+        return None, 0
+    try:
+        info = gp_app(pkg, lang="pt", country="br") or {}
+        score = info.get("score")
+        ratings = int(info.get("ratings") or info.get("reviews") or 0)
+        if score is not None and float(score) > 0:
+            return round(float(score), 1), ratings
+    except Exception as exc:
+        logger.warning("Google Play metadata fetch failed (%s): %s", pkg, exc)
+    return None, 0
+
+
+async def _fetch_apple_meta(client: httpx.AsyncClient, app_id: str) -> tuple[float | None, int]:
+    """Fetch official aggregate star score and total ratings count from Apple iTunes Lookup API (free, no key)."""
+    try:
+        resp = await client.get("https://itunes.apple.com/lookup", params={"id": app_id, "country": "br"})
+        if resp.status_code != 200:
+            return None, 0
+        results = resp.json().get("results") or []
+        if not results:
+            return None, 0
+        info = results[0]
+        score = info.get("averageUserRating") or info.get("averageUserRatingForCurrentVersion")
+        ratings = int(info.get("userRatingCount") or info.get("userRatingCountForCurrentVersion") or 0)
+        if score is not None and float(score) > 0:
+            return round(float(score), 1), ratings
+    except Exception as exc:
+        logger.warning("Apple App Store metadata fetch failed (%s): %s", app_id, exc)
+    return None, 0
+
+
+async def fetch_official_store_ratings(system, refresh: bool = False) -> dict[str, Any]:
+    """
+    Fetch official aggregate star ratings (including all historical ratings without text)
+    from Google Play Store and Apple App Store ONLY for systems that explicitly register store URLs.
+    """
+    empty = {
+        "official_store_stars": None,
+        "official_store_ratings_count": 0,
+        "google_play_stars": None,
+        "google_play_ratings_count": 0,
+        "apple_store_stars": None,
+        "apple_store_ratings_count": 0,
+    }
+    play_ids, apple_ids = _extract_store_ids_from_urls(system)
+    if not play_ids and not apple_ids:
+        return empty
+
+    cache_key = (tuple(play_ids), tuple(apple_ids))
+    now_ts = time.time()
+    if not refresh and cache_key in _OFFICIAL_STORE_CACHE:
+        cached_at, cached_val = _OFFICIAL_STORE_CACHE[cache_key]
+        if now_ts - cached_at < _OFFICIAL_STORE_TTL_SECONDS:
+            return cached_val
+
+    gp_stars: float | None = None
+    gp_count = 0
+    ap_stars: float | None = None
+    ap_count = 0
+
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        gp_task = (
+            asyncio.to_thread(_fetch_google_play_meta_sync, play_ids[0])
+            if play_ids
+            else asyncio.sleep(0, result=(None, 0))
+        )
+        ap_task = (
+            _fetch_apple_meta(client, apple_ids[0])
+            if apple_ids
+            else asyncio.sleep(0, result=(None, 0))
+        )
+        (gp_stars, gp_count), (ap_stars, ap_count) = await asyncio.gather(gp_task, ap_task)
+
+    weighted_num = 0.0
+    weighted_den = 0
+    if gp_stars is not None:
+        w = max(1, gp_count)
+        weighted_num += gp_stars * w
+        weighted_den += w
+    if ap_stars is not None:
+        w = max(1, ap_count)
+        weighted_num += ap_stars * w
+        weighted_den += w
+
+    combined_stars = round(weighted_num / weighted_den, 1) if weighted_den > 0 else None
+    combined_count = gp_count + ap_count
+
+    res = {
+        "official_store_stars": combined_stars,
+        "official_store_ratings_count": combined_count,
+        "google_play_stars": gp_stars,
+        "google_play_ratings_count": gp_count,
+        "apple_store_stars": ap_stars,
+        "apple_store_ratings_count": ap_count,
+    }
+    _OFFICIAL_STORE_CACHE[cache_key] = (now_ts, res)
+    return res
 
 
 async def _discover_apple_app_id(client: httpx.AsyncClient, system) -> tuple[str | None, str]:
