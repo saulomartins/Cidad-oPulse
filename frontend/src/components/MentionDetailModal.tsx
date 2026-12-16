@@ -34,10 +34,17 @@ export function MentionDetailModal({ mention, parentPost, onClose }: Props) {
           cls: "bg-cyan-100 text-cyan-900 border border-cyan-200",
           hint: "Avaliação com estrelas e comentário enviada diretamente por um usuário autenticado na loja pública /avaliar.",
         }
+      : mention.source_connector === "app_stores"
+      ? {
+          label: "Avaliação Direta (Google Play / App Store)",
+          cls: "bg-emerald-100 text-emerald-900 border border-emerald-200",
+          hint: "Review oficial de usuário coletado diretamente da Google Play Store ou Apple App Store com nota real de 1 a 5 estrelas.",
+        }
       : mention.source_connector === "apify_social" ||
         mention.source_connector === "meta_api" ||
         mention.source_connector === "youtube" ||
-        mention.source_connector === "x_api"
+        mention.source_connector === "x_api" ||
+        (mention.source_connector === "open_web_social" && mention.content_type === "comment")
       ? {
           label: "Coleta Direta da Plataforma",
           cls: "bg-emerald-100 text-emerald-800 border border-emerald-200",
@@ -81,10 +88,10 @@ export function MentionDetailModal({ mention, parentPost, onClose }: Props) {
 
   const whyLabel =
     mention.sentiment === "positivo"
-      ? "Por que é Positivo:"
+      ? "Por que recebeu nota Positiva:"
       : mention.sentiment === "negativo"
-      ? "Por que é Negativo:"
-      : "Por que é Neutro:";
+      ? "Por que recebeu nota Negativa:"
+      : "Por que recebeu nota Neutra:";
 
   return (
     <div

@@ -223,9 +223,9 @@ class ApifySocialConnector(BaseConnector):
                 )
             )
 
-        # Inspect comments: if post is about system -> keep ALL comments;
+        # Inspect comments: if post is about system -> keep ALL relevant comments;
         # otherwise STILL keep any comment that explicitly mentions the system!
-        for c in (post.get("latestComments") or [])[:20]:
+        for c in (post.get("latestComments") or [])[:35]:
             ctext = str(c.get("text") or "").strip()
             if not ctext:
                 continue
@@ -288,11 +288,11 @@ class ApifySocialConnector(BaseConnector):
                 try:
                     resp = await client.post(
                         "https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items",
-                        params={"limit": 45},
+                        params={"limit": 60},
                         json={
-                            "directUrls": ig_urls[:4],
+                            "directUrls": ig_urls[:6],
                             "resultsType": "posts",
-                            "resultsLimit": 25,
+                            "resultsLimit": 35,
                             "addParentData": False,
                         },
                     )
@@ -309,10 +309,10 @@ class ApifySocialConnector(BaseConnector):
                 try:
                     resp = await client.post(
                         "https://api.apify.com/v2/acts/apify~instagram-hashtag-scraper/run-sync-get-dataset-items",
-                        params={"limit": 20},
+                        params={"limit": 30},
                         json={
-                            "hashtags": clean_hashtags[:3],
-                            "resultsLimit": 12,
+                            "hashtags": clean_hashtags[:4],
+                            "resultsLimit": 18,
                         },
                     )
                     if resp.status_code in (200, 201) and isinstance(resp.json(), list):
@@ -336,10 +336,10 @@ class ApifySocialConnector(BaseConnector):
                 for m in mentions
                 if m.platform == "instagram" and m.content_type == "comment" and m.parent_post_url
             }
-            for post_url in list(dict.fromkeys(ig_posts_needing_comments))[:3]:
+            for post_url in list(dict.fromkeys(ig_posts_needing_comments))[:5]:
                 if post_url not in posts_with_comments:
                     extra_comments = await self.collect_comments_from_post_url(
-                        post_url, system, runtime_config, max_comments=25
+                        post_url, system, runtime_config, max_comments=35
                     )
                     mentions.extend(extra_comments)
 
@@ -348,8 +348,8 @@ class ApifySocialConnector(BaseConnector):
                 try:
                     resp = await client.post(
                         "https://api.apify.com/v2/acts/apify~facebook-posts-scraper/run-sync-get-dataset-items",
-                        params={"limit": 12},
-                        json={"startUrls": [{"url": u} for u in fb_urls[:2]], "resultsLimit": 10},
+                        params={"limit": 20},
+                        json={"startUrls": [{"url": u} for u in fb_urls[:4]], "resultsLimit": 15},
                     )
                     if resp.status_code in (200, 201) and isinstance(resp.json(), list):
                         for post in resp.json():
@@ -377,13 +377,13 @@ class ApifySocialConnector(BaseConnector):
                             )
                             if post_url:
                                 fb_comments = await self.collect_comments_from_post_url(
-                                    post_url, system, runtime_config, max_comments=15
+                                    post_url, system, runtime_config, max_comments=25
                                 )
                                 mentions.extend(fb_comments)
                 except Exception as exc:
                     logger.warning("Apify Facebook page error: %s", exc)
 
-        return mentions[: max_results * 3]
+        return mentions[: max_results * 4]
 
     async def collect_comments_from_post_url(
         self,

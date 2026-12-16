@@ -28,18 +28,24 @@ class GoogleNewsRSSConnector(BaseConnector):
         self,
         system,
         runtime_config: dict[str, Any],
-        max_results: int = 12,
+        max_results: int = 30,
         lookback_days: int = 365,
     ) -> list[CollectedMention]:
-        queries = build_contextual_search_queries(system, max_queries=4)
+        queries = build_contextual_search_queries(system, max_queries=6)
         if not queries:
             return []
+
+        # Also add a dedicated opinion/feedback news query for broader sentiment coverage
+        primary_q, primary_lbl = queries[0]
+        extra_opinion_q = f"{primary_q} (avaliação OR reclamação OR problema OR atualização OR elogio OR usuários)"
+        if all(q[0].lower() != extra_opinion_q.lower() for q in queries):
+            queries.append((extra_opinion_q, f"{primary_lbl} (Repercussão)"))
 
         mentions: list[CollectedMention] = []
         seen_urls: set[str] = set()
         when_clause = f"when:{max(1, min(730, int(lookback_days)))}d"
 
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
             for query_str, label in queries:
                 rss_url = (
                     f"https://news.google.com/rss/search?"
@@ -53,7 +59,7 @@ class GoogleNewsRSSConnector(BaseConnector):
                     if resp.status_code != 200:
                         continue
                     parsed = feedparser.parse(resp.text)
-                    per_query = max(4, max_results // max(1, len(queries)))
+                    per_query = max(6, max_results // max(1, len(queries)) + 2)
                     for entry in parsed.entries[:per_query]:
                         link = getattr(entry, "link", "") or ""
                         if not link or link in seen_urls:

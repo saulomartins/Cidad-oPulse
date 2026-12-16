@@ -926,6 +926,69 @@ def test_public_citizen_store_reviews_feed_sentiment_and_isolate_admin(client: T
     assert client.delete(f"/api/systems/{int_sys['id']}", headers=admin_headers).status_code == 204
 
 
+def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestClient):
+    from app.connectors import get_connector_registry
+    from app.connectors.app_stores import _extract_store_ids_from_urls
+    from app.connectors.open_web_social import _collect_comment_payloads, _extract_youtube_video_id
+    from app.models import MonitoredSystem
+    from app.services.sentiment import analyze_sentiment_lexicon, extract_explicit_store_stars
+
+    # 1. App Store connector registered & free (no key required)
+    registry = get_connector_registry()
+    assert "app_stores" in registry
+    assert registry["app_stores"].requires_key is False
+
+    fake_sys = MonitoredSystem(
+        name="Minha Escola MG",
+        urls_json='["https://play.google.com/store/apps/details?id=br.gov.mg.educacao.minhaescola&hl=pt_BR", "https://apps.apple.com/br/app/minha-escola-mg/id1481234567"]',
+    )
+    play_ids, apple_ids = _extract_store_ids_from_urls(fake_sys)
+    assert play_ids == ["br.gov.mg.educacao.minhaescola"]
+    assert apple_ids == ["1481234567"]
+
+    # 2. Explicit store stars detected and reflected in sentiment + reason
+    assert extract_explicit_store_stars("Avaliação 1★ na Google Play", "[Nota Google Play: 1/5★] App trava ao abrir") == 1
+    sent = analyze_sentiment_lexicon(
+        "Avaliação 1★ na Google Play — Minha Escola MG",
+        "[Nota Google Play: 1/5★] Não consigo entrar, fica travando na tela de login.",
+    )
+    assert sent["sentiment"] == "negativo"
+    assert sent["sentiment_score"] == -1.0
+    assert "1★" in sent["sentiment_reason"]
+
+    # 3. YouTube video ID & modern/legacy comment payload parsers
+    assert _extract_youtube_video_id("https://www.youtube.com/watch?v=U1w5_4GunBM&t=10s") == "U1w5_4GunBM"
+    assert _extract_youtube_video_id("https://youtu.be/U1w5_4GunBM") == "U1w5_4GunBM"
+    parsed_comments: list[dict[str, str]] = []
+    _collect_comment_payloads(
+        {
+            "mutations": [
+                {
+                    "payload": {
+                        "commentEntityPayload": {
+                            "properties": {"content": {"content": "O aplicativo facilitou muito a consulta do boletim!"}, "publishedTime": "há 2 semanas"},
+                            "author": {"displayName": "@mae_bh"},
+                        }
+                    }
+                }
+            ]
+        },
+        parsed_comments,
+    )
+    assert len(parsed_comments) == 1
+    assert parsed_comments[0]["author"] == "@mae_bh"
+
+    # 4. Star ratings return news / posts / comments split + /api/sentiment/reanalyze works cleanly
+    ratings = client.get("/api/sentiment/star-ratings?use_ai=false").json()
+    assert len(ratings) >= 1
+    assert "posts_count" in ratings[0]
+    assert "comments_count" in ratings[0]
+
+    re_resp = client.post("/api/sentiment/reanalyze?only_missing_reason=true")
+    assert re_resp.status_code == 200
+    assert "reanalyzed" in re_resp.json()
+
+
 
 
 

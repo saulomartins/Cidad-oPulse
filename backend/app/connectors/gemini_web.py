@@ -33,7 +33,7 @@ class GeminiWebSearchConnector(BaseConnector):
         self,
         system,
         runtime_config: dict[str, Any],
-        max_results: int = 12,
+        max_results: int = 20,
         lookback_days: int = 365,
     ) -> list[CollectedMention]:
         api_key = runtime_config.get("gemini_api_key", "")
@@ -85,7 +85,7 @@ INSTRUÇÕES IMPORTANTES:
     }}
   ]
 }}
-Retorne até {max_results} menções mais relevantes e diversas.
+Retorne até {min(max_results, 22)} menções mais relevantes e diversas (priorize misturar notícias, avaliações de usuários/Reclame Aqui/lojas de apps e publicações/discussões em redes sociais).
 """
 
         output_text, grounding_urls, error = await asyncio.to_thread(

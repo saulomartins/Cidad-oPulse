@@ -1,4 +1,4 @@
-import { Globe, RefreshCw, Sparkles, Star, Store, ThumbsDown, ThumbsUp, Newspaper, MessageSquare } from "lucide-react";
+import { Globe, Megaphone, RefreshCw, Sparkles, Star, Store, ThumbsDown, ThumbsUp, Newspaper, MessageSquare } from "lucide-react";
 import type { ProjectStarRating } from "../types";
 
 export function StarRow({
@@ -191,10 +191,17 @@ export function StarRatingCard({
                     : "—"}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                  <Megaphone className="h-3 w-3 text-violet-600" />
+                  Posts Redes:{" "}
+                  {rating.posts_stars !== null && rating.posts_stars !== undefined
+                    ? `${rating.posts_stars.toFixed(1).replace(".", ",")}★ (${rating.posts_count ?? 0})`
+                    : "—"}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-900">
                   <MessageSquare className="h-3 w-3 text-indigo-600" />
-                  Redes Sociais (Orgânico):{" "}
-                  {rating.social_stars !== null
-                    ? `${rating.social_stars.toFixed(1).replace(".", ",")}★ (${rating.social_count})`
+                  Comentários &amp; Reviews:{" "}
+                  {rating.comments_stars !== null && rating.comments_stars !== undefined
+                    ? `${rating.comments_stars.toFixed(1).replace(".", ",")}★ (${rating.comments_count ?? 0})`
                     : "—"}
                 </span>
               </>

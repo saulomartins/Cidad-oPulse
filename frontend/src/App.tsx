@@ -290,6 +290,14 @@ function ManagementApp() {
     );
   };
 
+  const handleReanalyzeSentiment = async (systemId?: number) => {
+    const res = await api.reanalyzeSentiment(systemId);
+    await refreshAll();
+    showToast(
+      `Reanálise com IA concluída: ${res.reanalyzed} menção(ões)/comentário(s) atualizados com justificativa detalhada ("por quê da nota").`
+    );
+  };
+
   const handleUpdateAwardPipeline = async (id: number, status: PipelineStatus, notes?: string) => {
     await api.updateAwardPipeline(id, { pipeline_status: status, user_notes: notes });
     await refreshAll();
@@ -481,6 +489,7 @@ function ManagementApp() {
           isAdmin={authRole === "admin"}
           onScan={(id) => handleRunSentiment(id)}
           onCleanupIrrelevant={(id) => handleCleanupIrrelevant(id)}
+          onReanalyze={(id) => handleReanalyzeSentiment(id)}
           onDeleteMention={handleDeleteMention}
         />
       )}

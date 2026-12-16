@@ -404,6 +404,10 @@ class ProjectStarRatingOut(BaseModel):
     news_count: int = 0
     social_stars: float | None = None
     social_count: int = 0
+    posts_stars: float | None = None
+    posts_count: int = 0
+    comments_stars: float | None = None
+    comments_count: int = 0
     store_stars: float | None = None
     store_count: int = 0
     star_distribution: list[StarBucketOut]

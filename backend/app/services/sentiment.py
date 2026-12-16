@@ -15,18 +15,23 @@ POSITIVE_WORDS = {
     "eficiente", "prático", "pratico", "fácil", "facil", "resolveu", "ajudou", "maravilhoso",
     "sensacional", "inovador", "inovação", "inovacao", "transparência", "transparencia",
     "premiado", "destaque", "sucesso", "elogiado", "aprovado", "melhoria", "moderno",
-    "agilidade", "ágil", "agil", "recomendo", "funciona bem", "great", "excellent", "helpful",
-    "fast", "awesome", "love", "award", "praised", "improved",
+    "agilidade", "ágil", "agil", "recomendo", "funciona bem", "facilitou", "adorei",
+    "gostei", "muito bom", "muito boa", "funciona perfeitamente", "espetacular", "top",
+    "bem-vindo", "bem vinda", "bem-vinda", "útil", "util", "ótimo app", "otimo app",
+    "great", "excellent", "helpful", "fast", "awesome", "love", "award", "praised", "improved",
 }
 
 NEGATIVE_WORDS = {
     "péssimo", "pessimo", "horrível", "horrivel", "ruim", "lento", "lentidão", "lentidao",
-    "travando", "trava", "erro", "erros", "bug", "bugs", "falha", "falhando", "indisponível",
-    "indisponivel", "fora do ar", "caiu", "não funciona", "nao funciona", "absurdo",
-    "vergonha", "descaso", "reclamação", "reclamacao", "insatisfeito", "problema", "problemas",
+    "travando", "trava", "travou", "bugado", "bugada", "erro", "erros", "bug", "bugs",
+    "falha", "falhando", "indisponível", "indisponivel", "fora do ar", "caiu", "instável", "instavel",
+    "não funciona", "nao funciona", "não abre", "nao abre", "não entra", "nao entra",
+    "não carrega", "nao carrega", "não consigo", "nao consigo", "não salva", "nao salva",
+    "absurdo", "vergonha", "descaso", "reclamação", "reclamacao", "insatisfeito", "problema", "problemas",
     "complicado", "confuso", "pior", "golpe", "vazamento", "inseguro", "quebrado",
-    "demora", "demorado", "burocrático", "burocratico", "terrible", "broken", "slow", "crash",
-    "worst", "down", "outage", "failed", "scam", "leak",
+    "demora", "demorado", "demorando", "burocrático", "burocratico", "lixo", "decepcionante",
+    "precisa melhorar", "precisa de melhorias", "desinstalei", "nunca funciona",
+    "terrible", "broken", "slow", "crash", "worst", "down", "outage", "failed", "scam", "leak",
 }
 
 CRISIS_PATTERNS = [
@@ -68,8 +73,21 @@ def _extract_best_quote(title: str, content: str, matched_terms: list[str]) -> s
     return first[:240] + ("…" if len(first) > 240 else "")
 
 
+def extract_explicit_store_stars(title: str, content: str) -> int | None:
+    """Detect explicit 1..5 star rating attached to Google Play / App Store / Loja reviews."""
+    hay = f"{title} {content}"
+    m = re.search(r"\[Nota[^:\]]*:\s*([1-5])\s*/\s*5", hay, flags=re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    m2 = re.search(r"Avaliação\s+([1-5])\s*★", title or "", flags=re.IGNORECASE)
+    if m2:
+        return int(m2.group(1))
+    return None
+
+
 def analyze_sentiment_lexicon(title: str, content: str) -> dict[str, Any]:
     """Deterministic local fallback sentiment analyzer (PT-BR + EN) with explanation and verbatim quote."""
+    explicit_stars = extract_explicit_store_stars(title, content)
     text = f"{title} {content}".lower()
     pos_matched = [w for w in POSITIVE_WORDS if w in text]
     neg_matched = [w for w in NEGATIVE_WORDS if w in text]
@@ -83,7 +101,24 @@ def analyze_sentiment_lexicon(title: str, content: str) -> dict[str, Any]:
         neg_hits += 2
 
     total = pos_hits + neg_hits
-    if total == 0:
+    if explicit_stars is not None:
+        score = round((explicit_stars - 3) / 2.0, 2)
+        if explicit_stars >= 4:
+            sentiment = "positivo"
+            extra = f" destacando {', '.join(f'\"{w}\"' for w in pos_matched[:3])}" if pos_matched else ""
+            reason = f"Avaliação positiva ({explicit_stars}★ na loja de apps){extra}, indicando satisfação com o uso do sistema."
+            quote = _extract_best_quote(title, content, pos_matched)
+        elif explicit_stars <= 2:
+            sentiment = "negativo"
+            extra = f" citando {', '.join(f'\"{w}\"' for w in neg_matched[:3])}" if neg_matched else ""
+            reason = f"Avaliação negativa ({explicit_stars}★ na loja de apps){extra}, relatando insatisfação ou dificuldade prática."
+            quote = _extract_best_quote(title, content, neg_matched)
+        else:
+            sentiment = "neutro"
+            reason = "Avaliação regular (3★ na loja de apps), apontando experiência mista ou sugestões de melhoria."
+            quote = _extract_best_quote(title, content, neg_matched + pos_matched)
+        confidence = 0.88
+    elif total == 0:
         score = 0.0
         sentiment = "neutro"
         confidence = 0.55
@@ -184,7 +219,7 @@ Retorne EXCLUSIVAMENTE um JSON válido com a lista "results" na mesma ordem dos 
       "confidence": número float entre 0.0 e 1.0,
       "topics": ["lista", "de", "2 a 4", "temas curtos em português"],
       "summary": "Resumo objetivo de 1 frase em português do ponto levantado pelo cidadão/mídia",
-      "sentiment_reason": "Explicação clara de 1 frase em português dizendo POR QUE este texto é positivo, neutro ou negativo",
+      "sentiment_reason": "Explicação clara e concreta de 1 a 2 frases em português dizendo EXATAMENTE POR QUE recebeu esta nota/classificação (cite o elogio, bug, dor, dúvida ou caráter informativo específico do relato).",
       "evidence_quote": "Trecho literal exato (até 220 caracteres) copiado do texto/comentário que comprova essa classificação",
       "is_crisis_signal": true se indicar indisponibilidade grave, vazamento/LGPD, fraude, reclamação viral ou falha crítica no atendimento ao cidadão, senão false
     }}

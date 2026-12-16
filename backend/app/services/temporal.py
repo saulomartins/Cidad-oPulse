@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.models import Mention, MonitoredSystem
 
 
-SOCIAL_PLATFORMS = {"x", "instagram", "facebook", "linkedin", "youtube", "tiktok", "reddit"}
+SOCIAL_PLATFORMS = {"x", "instagram", "facebook", "linkedin", "youtube", "tiktok", "reddit", "app_store", "reclame_aqui"}
 STANDARD_WINDOWS: list[tuple[int, str]] = [
     (7, "7 dias"),
     (14, "14 dias"),

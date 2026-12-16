@@ -17,6 +17,7 @@ from app.connectors.base import (
 )
 from app.services.relevance import (
     build_system_profile_tokens,
+    evaluate_comment_relevance,
     evaluate_mention_quality,
     strip_html,
 )
@@ -113,6 +114,163 @@ async def _search_youtube_public(query: str, max_items: int = 8) -> list[dict[st
     except Exception as exc:
         logger.warning("Direct YouTube public search failed (%s): %s", query[:80], exc)
     return results
+
+
+def _extract_youtube_video_id(url: str) -> str | None:
+    if not url:
+        return None
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})", url)
+    return m.group(1) if m else None
+
+
+def _find_comments_continuation(obj: Any) -> str | None:
+    """Recursively find YouTube's comment-item-section continuation token inside ytInitialData."""
+    if isinstance(obj, dict):
+        if obj.get("sectionIdentifier") == "comment-item-section":
+            for item in obj.get("contents") or []:
+                tok = (
+                    item.get("continuationItemRenderer", {})
+                    .get("continuationEndpoint", {})
+                    .get("continuationCommand", {})
+                    .get("token")
+                )
+                if tok:
+                    return str(tok)
+        if obj.get("targetId") == "comments-section":
+            for item in obj.get("contents") or []:
+                tok = (
+                    item.get("continuationItemRenderer", {})
+                    .get("continuationEndpoint", {})
+                    .get("continuationCommand", {})
+                    .get("token")
+                )
+                if tok:
+                    return str(tok)
+        for v in obj.values():
+            found = _find_comments_continuation(v)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for elem in obj:
+            found = _find_comments_continuation(elem)
+            if found:
+                return found
+    return None
+
+
+def _collect_comment_payloads(obj: Any, out: list[dict[str, str]]) -> None:
+    """Extract both modern YouTube commentEntityPayload and legacy commentRenderer entries."""
+    if isinstance(obj, dict):
+        if "commentEntityPayload" in obj and isinstance(obj["commentEntityPayload"], dict):
+            payload = obj["commentEntityPayload"]
+            props = payload.get("properties") or {}
+            author_obj = payload.get("author") or {}
+            text = str((props.get("content") or {}).get("content") or "").strip()
+            author = str(author_obj.get("displayName") or "Usuário YouTube").strip()
+            pub = str(props.get("publishedTime") or "")
+            if text:
+                out.append({"text": text, "author": author, "published": pub})
+        elif "commentRenderer" in obj and isinstance(obj["commentRenderer"], dict):
+            cr = obj["commentRenderer"]
+            runs = (cr.get("contentText") or {}).get("runs") or []
+            text = "".join(str(r.get("text", "")) for r in runs).strip()
+            author = str((cr.get("authorText") or {}).get("simpleText") or "Usuário YouTube").strip()
+            pub_runs = (cr.get("publishedTimeText") or {}).get("runs") or []
+            pub = "".join(str(r.get("text", "")) for r in pub_runs).strip()
+            if text:
+                out.append({"text": text, "author": author, "published": pub})
+        for v in obj.values():
+            _collect_comment_payloads(v, out)
+    elif isinstance(obj, list):
+        for elem in obj:
+            _collect_comment_payloads(elem, out)
+
+
+async def fetch_youtube_public_comments(
+    video_url: str,
+    system,
+    max_comments: int = 25,
+) -> list[CollectedMention]:
+    """Fetch public user comments directly from a YouTube video without requiring a YouTube API key."""
+    vid = _extract_youtube_video_id(video_url)
+    if not vid:
+        return []
+
+    watch_url = f"https://www.youtube.com/watch?v={vid}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9",
+    }
+    mentions: list[CollectedMention] = []
+    try:
+        async with httpx.AsyncClient(timeout=18.0, follow_redirects=True, headers=headers) as client:
+            resp = await client.get(watch_url)
+            if resp.status_code != 200:
+                return []
+            html_body = resp.text
+            key_m = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html_body)
+            ver_m = re.search(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"', html_body)
+            init_m = re.search(r"var ytInitialData = (\{.*?\});</script>", html_body)
+            if not (key_m and init_m):
+                return []
+
+            api_key = key_m.group(1)
+            client_ver = ver_m.group(1) if ver_m else "2.20250101.00.00"
+            init_data = json.loads(init_m.group(1))
+            token = _find_comments_continuation(init_data)
+            if not token:
+                return []
+
+            next_resp = await client.post(
+                f"https://www.youtube.com/youtubei/v1/next?key={api_key}",
+                json={
+                    "context": {
+                        "client": {
+                            "clientName": "WEB",
+                            "clientVersion": client_ver,
+                            "hl": "pt",
+                            "gl": "BR",
+                        }
+                    },
+                    "continuation": token,
+                },
+            )
+            if next_resp.status_code != 200:
+                return []
+            raw_comments: list[dict[str, str]] = []
+            _collect_comment_payloads(next_resp.json(), raw_comments)
+
+            seen_texts: set[str] = set()
+            for c in raw_comments:
+                text = strip_html(c.get("text", ""))
+                if not text or text.lower() in seen_texts:
+                    continue
+                seen_texts.add(text.lower())
+                ok_comment, _ = evaluate_comment_relevance(system, text)
+                if not ok_comment:
+                    continue
+                author = strip_html(c.get("author") or "Usuário YouTube")[:180]
+                mentions.append(
+                    CollectedMention(
+                        source_connector="open_web_social",
+                        platform="youtube",
+                        content_type="comment",
+                        parent_post_url=watch_url,
+                        title=f"Comentário de {author} (YouTube)",
+                        content=text[:2000],
+                        url=watch_url,
+                        author=author,
+                        matched_keyword=f"Comentário YouTube ({system.name})",
+                        published_at=_parse_relative_pt_date(c.get("published", "")),
+                        bypass_relevance=True,
+                    )
+                )
+                if len(mentions) >= max_comments:
+                    break
+    except Exception as exc:
+        logger.warning("Public YouTube comments fetch failed (%s): %s", watch_url, exc)
+
+    return mentions
 
 
 def _timelimit_from_days(lookback_days: int) -> str | None:
@@ -273,15 +431,17 @@ class OpenWebSocialConnector(BaseConnector):
             (f"site:instagram.com {id_clause}{effective_geo}", f"{primary_label} (Instagram)", "instagram"),
             (f"site:facebook.com {id_clause}{effective_geo}", f"{primary_label} (Facebook)", "facebook"),
             (f"site:youtube.com {id_clause}{effective_geo}", f"{primary_label} (YouTube)", "youtube"),
-            (f'"{primary_label}"{effective_geo} (youtube OR instagram OR facebook)', f"{primary_label} (Redes Sociais)", "web"),
-            (f"(site:x.com OR site:reclameaqui.com.br OR site:linkedin.com) {id_clause}{effective_geo}", f"{primary_label} (X/ReclameAqui/LinkedIn)", "web"),
-            (f"{id_clause}{effective_geo} reclamação OR erro OR avaliação OR opinião", f"{primary_label} (Opiniões Web)", "web"),
+            (f'"{primary_label}"{effective_geo} (youtube OR instagram OR facebook OR tiktok)', f"{primary_label} (Redes Sociais)", "web"),
+            (f"site:reclameaqui.com.br {id_clause}{effective_geo}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
+            (f"(site:x.com OR site:linkedin.com OR site:tiktok.com) {id_clause}{effective_geo}", f"{primary_label} (X/LinkedIn/TikTok)", "web"),
+            (f"(site:play.google.com OR site:apps.apple.com) {id_clause}{effective_geo}", f"{primary_label} (Lojas de Apps)", "app_store"),
+            (f"{id_clause}{effective_geo} (reclamação OR erro OR lentidão OR avaliação OR opinião OR elogio)", f"{primary_label} (Opiniões Web)", "web"),
         ]
 
         timelimit = _timelimit_from_days(lookback_days) if lookback_days <= 31 else None
         yt_rows, ddgs_rows = await asyncio.gather(
-            _search_youtube_public(video_query, max_items=8),
-            asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 5),
+            _search_youtube_public(video_query, max_items=12),
+            asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 8),
         )
         seen_all: set[str] = set()
         raw_rows: list[dict[str, Any]] = []

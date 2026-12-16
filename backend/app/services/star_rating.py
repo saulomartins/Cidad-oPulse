@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import get_runtime_config
 from app.models import CitizenReview, Mention, MonitoredSystem
 from app.services.gemini_client import call_gemini_interaction, extract_json_payload
+from app.services.sentiment import extract_explicit_store_stars
 from app.services.temporal import filter_mentions_by_scope, is_store_mention, mention_timestamp
 
 logger = logging.getLogger(__name__)
@@ -20,7 +21,11 @@ _STAR_RATING_CACHE: dict[tuple[int, str, int, int, int | None, bool], dict[str, 
 
 
 def _mention_to_star_int(m: Mention) -> int:
-    """Map an individual mention/comment sentiment_score (-1..+1) into an App-Store 1..5 star integer."""
+    """Map an individual mention/comment into an App-Store 1..5 star integer (honoring explicit Play/App Store stars)."""
+    explicit = extract_explicit_store_stars(m.title or "", m.content or "")
+    if explicit is not None:
+        return explicit
+
     score = float(m.sentiment_score or 0.0)
     sent = (m.sentiment or "neutro").lower()
 
@@ -60,6 +65,8 @@ def _build_deterministic_explanation(
     mentions: list[Mention],
     news_stars: float | None,
     social_stars: float | None,
+    posts_stars: float | None = None,
+    comments_stars: float | None = None,
     store_stars: float | None = None,
     source_scope: str = "external",
 ) -> tuple[str, list[str], list[str]]:
@@ -91,13 +98,18 @@ def _build_deterministic_explanation(
         ]
     else:
         parts = [
-            f"Nas redes sociais e imprensa (opinião pública orgânica, sem mistura com a loja), {system_name} recebeu {stars:.1f} de 5 estrelas com base em {total} registro(s) analisado(s) "
+            f"Nas redes sociais, imprensa e lojas de apps, {system_name} recebeu {stars:.1f} de 5 estrelas com base em {total} registro(s) analisado(s) "
             f"({pos_pct}% positivos, {round(len(neu) / total * 100)}% neutros e {neg_pct}% negativos)."
         ]
-        if news_stars is not None and social_stars is not None:
-            parts.append(
-                f"Na imprensa/notícias a percepção média é de {news_stars:.1f}★, enquanto nas redes sociais e comentários públicos é de {social_stars:.1f}★."
-            )
+        breakdown_bits: list[str] = []
+        if news_stars is not None:
+            breakdown_bits.append(f"notícias/imprensa em {news_stars:.1f}★")
+        if posts_stars is not None:
+            breakdown_bits.append(f"publicações em redes em {posts_stars:.1f}★")
+        if comments_stars is not None:
+            breakdown_bits.append(f"comentários e avaliações de usuários em {comments_stars:.1f}★")
+        if breakdown_bits:
+            parts.append("Composição da nota: " + ", ".join(breakdown_bits) + ".")
         if source_scope == "all" and store_stars is not None:
             parts.append(f"Na Loja Pública (/avaliar), a média direta dos usuários é {store_stars:.1f}★.")
 
@@ -133,10 +145,12 @@ async def _rate_single_system(
     if not refresh and cache_key in _STAR_RATING_CACHE:
         return _STAR_RATING_CACHE[cache_key]
 
-    # 1. Compute exact 1..5 star distribution & channel averages (without mixing store into social!)
+    # 1. Compute exact 1..5 star distribution & channel averages (Notícias vs Posts vs Comentários/Reviews vs Loja)
     star_counts = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
     news_star_vals: list[int] = []
     social_star_vals: list[int] = []
+    posts_star_vals: list[int] = []
+    comments_star_vals: list[int] = []
     store_star_vals: list[int] = []
     pos_count = 0
     neu_count = 0
@@ -161,6 +175,10 @@ async def _rate_single_system(
             news_star_vals.append(s_val)
         else:
             social_star_vals.append(s_val)
+            if m.content_type == "comment" or m.platform == "app_store":
+                comments_star_vals.append(s_val)
+            else:
+                posts_star_vals.append(s_val)
 
     distribution = [
         {
@@ -175,6 +193,8 @@ async def _rate_single_system(
     math_stars = round(weighted_sum / total, 1) if total else 0.0
     news_stars = round(sum(news_star_vals) / len(news_star_vals), 1) if news_star_vals else None
     social_stars = round(sum(social_star_vals) / len(social_star_vals), 1) if social_star_vals else None
+    posts_stars = round(sum(posts_star_vals) / len(posts_star_vals), 1) if posts_star_vals else None
+    comments_stars = round(sum(comments_star_vals) / len(comments_star_vals), 1) if comments_star_vals else None
     store_stars = round(sum(store_star_vals) / len(store_star_vals), 1) if store_star_vals else None
 
     # Default deterministic explanation
@@ -185,6 +205,8 @@ async def _rate_single_system(
         mentions,
         news_stars,
         social_stars,
+        posts_stars=posts_stars,
+        comments_stars=comments_stars,
         store_stars=store_stars,
         source_scope=source_scope,
     )
@@ -195,16 +217,16 @@ async def _rate_single_system(
     model = runtime_config.get("gemini_model", "gemini-3.5-flash-lite")
 
     if use_ai and api_key and total > 0:
-        comments = [m for m in mentions if m.content_type == "comment"]
+        comments = [m for m in mentions if m.content_type == "comment" or m.platform == "app_store"]
         negatives = [m for m in mentions if m.sentiment == "negativo" and m not in comments]
         others = [m for m in mentions if m not in comments and m not in negatives]
-        sample = (comments[:18] + negatives[:10] + others[:15])[:35]
+        sample = (comments[:24] + negatives[:10] + others[:14])[:45]
 
         sample_payload = [
             {
-                "tipo": "avaliação da loja" if is_store_mention(m) else ("comentário" if m.content_type == "comment" else ("notícia" if m.platform == "news" else "post")),
+                "tipo": "avaliação da loja" if is_store_mention(m) else ("avaliação loja de apps" if m.platform == "app_store" else ("comentário" if m.content_type == "comment" else ("notícia" if m.platform == "news" else "post"))),
                 "plataforma": m.platform,
-                "estrelas_usuario": review_stars_by_mention_id.get(m.id) if is_store_mention(m) else None,
+                "estrelas_usuario": review_stars_by_mention_id.get(m.id) if is_store_mention(m) else extract_explicit_store_stars(m.title or "", m.content or ""),
                 "sentimento": m.sentiment,
                 "score": m.sentiment_score,
                 "autor": m.author[:40],
@@ -217,31 +239,32 @@ async def _rate_single_system(
         if source_scope == "store":
             audience_header = (
                 f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE as avaliações diretas enviadas por usuários autenticados na Loja Pública (/avaliar) do sistema "{system.name}". '
-                f"Mantenha a nota fiel à média matemática exata dada pelos cidadãos ({math_stars:.1f}★) e sintetize os elogios e queixas reais desse público."
+                f"Mantenha a nota fiel à média matemática exata dada pelos cidadãos ({math_stars:.1f}★) e explique claramente o PORQUÊ dessa nota."
             )
         else:
             audience_header = (
-                f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE a percepção pública orgânica externa (notícias, imprensa e comentários espontâneos em redes sociais) sobre "{system.name}", '
-                f"SEM considerar pesquisas internas ou avaliações da loja."
+                f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE a percepção pública externa (notícias, imprensa, publicações em redes sociais, comentários públicos e avaliações em lojas de apps) sobre "{system.name}", '
+                f"SEM considerar avaliações da nossa loja interna (/avaliar)."
             )
 
-        prompt = f"""Você é um avaliador de reputação de aplicativos e sistemas públicos (estilo Google Play Store / Apple App Store).
+        prompt = f"""Você é um avaliador sênior de reputação de aplicativos e sistemas públicos (estilo Google Play Store / Apple App Store).
 {audience_header}
 
 RESUMO NUMÉRICO DOS DADOS REAIS:
 - Total de itens analisados: {total} ({pos_count} positivos, {neu_count} neutros, {neg_count} negativos)
 - Média matemática das estrelas: {math_stars:.1f}★ (distribuição: 5★={star_counts[5]}, 4★={star_counts[4]}, 3★={star_counts[3]}, 2★={star_counts[2]}, 1★={star_counts[1]})
-- Média em notícias/mídia: {f"{news_stars:.1f}★ ({len(news_star_vals)} itens)" if news_stars is not None else "não aplicável"}
-- Média em redes sociais/comentários públicos: {f"{social_stars:.1f}★ ({len(social_star_vals)} itens)" if social_stars is not None else "não aplicável"}
+- Média em notícias/imprensa: {f"{news_stars:.1f}★ ({len(news_star_vals)} itens)" if news_stars is not None else "sem notícias"}
+- Média em publicações de redes sociais: {f"{posts_stars:.1f}★ ({len(posts_star_vals)} posts)" if posts_stars is not None else "sem posts"}
+- Média em comentários & reviews de usuários (IG/FB/YT/Google Play/App Store): {f"{comments_stars:.1f}★ ({len(comments_star_vals)} comentários)" if comments_stars is not None else "sem comentários"}
 - Média direta na Loja Pública (/avaliar): {f"{store_stars:.1f}★ ({len(store_star_vals)} avaliações)" if store_stars is not None else "não aplicável"}
 
 AMOSTRA DOS RELATOS REAIS:
 {json.dumps(sample_payload, ensure_ascii=False)}
 
-REGRAS:
-- Dê uma nota coerente entre 1.0 e 5.0 (1 casa decimal). Se for escopo da Loja Pública, preserve a média real das estrelas dadas pelos usuários ({math_stars:.1f}).
-- Explique em português claro e objetivo POR QUE o projeto recebeu essa nota neste recorte (2 a 3 frases diretas citando fatos concretos).
-- Liste de 1 a 3 pontos positivos que elevaram as estrelas e de 0 a 3 pontos negativos/ressalvas que puxaram a nota para baixo (se não houver pontos negativos reais, retorne lista vazia []).
+REGRAS OBRIGATÓRIAS:
+- Dê uma nota coerente entre 1.0 e 5.0 (1 casa decimal). Se for escopo da Loja Pública, preserve exatamente {math_stars:.1f}.
+- Em "rating_reason", escreva 3 frases diretas e cristalinas em português explicando EXATAMENTE O PORQUÊ DESSA NOTA: mostre o contraste entre notícias/posts e os comentários reais dos usuários (quando houver) e cite os temas concretos (ex.: elogios à praticidade/IA vs. queixas de login/travamentos/instabilidade).
+- Liste de 1 a 3 "positive_drivers" (fatos concretos que elevaram a nota) e de 0 a 3 "negative_drivers" (críticas reais que puxaram a nota para baixo; se não houver críticas reais, retorne []).
 
 Retorne EXCLUSIVAMENTE um JSON válido:
 {{
@@ -263,7 +286,6 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         parsed = extract_json_payload(output_text) if output_text else None
         if not error and isinstance(parsed, dict) and parsed.get("rating_reason"):
             if source_scope == "store":
-                # Keep store star average exact to what citizens actually clicked!
                 stars = math_stars
             else:
                 try:
@@ -274,7 +296,7 @@ Retorne EXCLUSIVAMENTE um JSON válido:
                     stars = round(clamped, 1)
                 except (TypeError, ValueError):
                     stars = math_stars
-            rating_reason = str(parsed.get("rating_reason") or rating_reason).strip()[:600]
+            rating_reason = str(parsed.get("rating_reason") or rating_reason).strip()[:700]
             raw_pos = parsed.get("positive_drivers")
             raw_neg = parsed.get("negative_drivers")
             if isinstance(raw_pos, list):
@@ -299,6 +321,10 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         "news_count": len(news_star_vals),
         "social_stars": social_stars,
         "social_count": len(social_star_vals),
+        "posts_stars": posts_stars,
+        "posts_count": len(posts_star_vals),
+        "comments_stars": comments_stars,
+        "comments_count": len(comments_star_vals),
         "store_stars": store_stars,
         "store_count": len(store_star_vals),
         "star_distribution": distribution,

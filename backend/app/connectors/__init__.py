@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.connectors.app_stores import AppStoreReviewsConnector
 from app.connectors.base import BaseConnector
 from app.connectors.gemini_web import GeminiWebSearchConnector
 from app.connectors.google_news import GoogleNewsRSSConnector
@@ -14,6 +15,7 @@ from app.connectors.youtube import YouTubeConnector
 ALL_CONNECTORS: list[BaseConnector] = [
     OpenWebSocialConnector(),
     GoogleNewsRSSConnector(),
+    AppStoreReviewsConnector(),
     RedditPublicConnector(),
     GeminiWebSearchConnector(),
     YouTubeConnector(),

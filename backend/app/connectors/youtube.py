@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.connectors.base import BaseConnector, CollectedMention, extract_search_terms
+from app.services.relevance import evaluate_comment_relevance, strip_html
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ class YouTubeConnector(BaseConnector):
                             CollectedMention(
                                 source_connector=self.id,
                                 platform="youtube",
+                                content_type="post",
+                                parent_post_url=f"https://www.youtube.com/watch?v={vid}",
                                 title=str(snippet.get("title", ""))[:480],
                                 content=str(snippet.get("description", "") or snippet.get("title", ""))[:2000],
                                 url=f"https://www.youtube.com/watch?v={vid}",
@@ -82,6 +85,54 @@ class YouTubeConnector(BaseConnector):
                                 published_at=published_at,
                             )
                         )
+
+                        # Pull top public user comments on each discovered YouTube video via commentThreads API
+                        try:
+                            c_resp = await client.get(
+                                "https://www.googleapis.com/youtube/v3/commentThreads",
+                                params={
+                                    "part": "snippet",
+                                    "videoId": vid,
+                                    "order": "relevance",
+                                    "maxResults": 15,
+                                    "textFormat": "plainText",
+                                    "key": api_key,
+                                },
+                            )
+                            if c_resp.status_code == 200:
+                                for c_item in c_resp.json().get("items", []):
+                                    top = c_item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
+                                    ctext = strip_html(str(top.get("textDisplay", "")))
+                                    if not ctext:
+                                        continue
+                                    ok_c, _ = evaluate_comment_relevance(system, ctext)
+                                    if not ok_c:
+                                        continue
+                                    c_author = str(top.get("authorDisplayName", "Usuário YouTube"))[:180]
+                                    c_pub = top.get("publishedAt")
+                                    c_dt = published_at
+                                    if c_pub:
+                                        try:
+                                            c_dt = datetime.fromisoformat(c_pub.replace("Z", "+00:00"))
+                                        except ValueError:
+                                            pass
+                                    mentions.append(
+                                        CollectedMention(
+                                            source_connector=self.id,
+                                            platform="youtube",
+                                            content_type="comment",
+                                            parent_post_url=f"https://www.youtube.com/watch?v={vid}",
+                                            title=f"Comentário de {c_author} (YouTube)",
+                                            content=ctext[:2000],
+                                            url=f"https://www.youtube.com/watch?v={vid}",
+                                            author=c_author,
+                                            matched_keyword=f"Comentário YouTube ({system.name})",
+                                            published_at=c_dt,
+                                            bypass_relevance=True,
+                                        )
+                                    )
+                        except Exception as c_exc:
+                            logger.debug("YouTube commentThreads skipped for %s: %s", vid, c_exc)
                 except Exception as exc:
                     logger.warning("YouTube API error for term %s: %s", term, exc)
 

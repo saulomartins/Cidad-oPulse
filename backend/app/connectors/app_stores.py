@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+
+from app.connectors.base import BaseConnector, CollectedMention
+from app.services.relevance import (
+    build_system_profile_tokens,
+    evaluate_mention_relevance,
+    normalize_text,
+    strip_html,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_store_ids_from_urls(system) -> tuple[list[str], list[str]]:
+    """Extract explicit Google Play package IDs and Apple App Store numeric IDs from system.urls_json."""
+    try:
+        urls = json.loads(system.urls_json or "[]")
+    except json.JSONDecodeError:
+        urls = []
+
+    play_ids: list[str] = []
+    apple_ids: list[str] = []
+
+    for raw in urls:
+        u = str(raw).strip()
+        if not u:
+            continue
+        low = u.lower()
+        if "play.google.com/store/apps/details" in low:
+            qs = parse_qs(urlparse(u).query)
+            pkg = (qs.get("id") or [""])[0].strip()
+            if pkg and re.fullmatch(r"[A-Za-z0-9._-]+", pkg) and pkg not in play_ids:
+                play_ids.append(pkg)
+        elif "apps.apple.com" in low or "itunes.apple.com" in low:
+            m = re.search(r"/id(\d{6,15})", low)
+            if m and m.group(1) not in apple_ids:
+                apple_ids.append(m.group(1))
+
+    return play_ids, apple_ids
+
+
+async def _discover_apple_app_id(client: httpx.AsyncClient, system) -> tuple[str | None, str]:
+    """Safely auto-discover an Apple App Store ID via Apple's official free iTunes Search API."""
+    profile = build_system_profile_tokens(system)
+    candidates = profile.get("strong_phrases", [])[:2] or [system.name]
+    for term in candidates:
+        clean_term = term.strip()
+        if len(clean_term) < 4:
+            continue
+        try:
+            resp = await client.get(
+                "https://itunes.apple.com/search",
+                params={"term": clean_term, "country": "br", "entity": "software", "limit": 5},
+            )
+            if resp.status_code != 200:
+                continue
+            for app in resp.json().get("results", []):
+                track_name = str(app.get("trackName") or "")
+                seller = str(app.get("sellerName") or "")
+                desc = str(app.get("description") or "")[:500]
+                track_url = str(app.get("trackViewUrl") or "")
+                track_id = str(app.get("trackId") or "").strip()
+                if not track_id:
+                    continue
+                is_rel, score, _ = evaluate_mention_relevance(
+                    system,
+                    title=f"{track_name} {seller}",
+                    content=desc,
+                    url=track_url,
+                )
+                # Require strong relevance match to avoid picking unrelated apps
+                if is_rel and score >= 0.72:
+                    return track_id, track_name or system.name
+        except Exception as exc:
+            logger.warning("Apple App Store search failed (%s): %s", clean_term, exc)
+    return None, ""
+
+
+async def _fetch_apple_reviews(
+    client: httpx.AsyncClient,
+    app_id: str,
+    app_label: str,
+    system,
+    max_reviews: int = 35,
+) -> list[CollectedMention]:
+    """Fetch recent public reviews from Apple's official iTunes RSS JSON feed (free, no key)."""
+    mentions: list[CollectedMention] = []
+    seen: set[str] = set()
+    store_url = f"https://apps.apple.com/br/app/id{app_id}"
+
+    for page in (1, 2):
+        if len(mentions) >= max_reviews:
+            break
+        rss_url = f"https://itunes.apple.com/br/rss/customerreviews/page={page}/id={app_id}/sortBy=mostRecent/json"
+        try:
+            resp = await client.get(rss_url)
+            if resp.status_code != 200:
+                break
+            entries = resp.json().get("feed", {}).get("entry", [])
+            if not isinstance(entries, list):
+                break
+            for entry in entries:
+                if not isinstance(entry, dict) or "im:rating" not in entry:
+                    continue
+                rating_raw = str(entry.get("im:rating", {}).get("label", "")).strip()
+                title = strip_html(str(entry.get("title", {}).get("label", "")))
+                body = strip_html(str(entry.get("content", {}).get("label", "")))
+                author = strip_html(str(entry.get("author", {}).get("name", {}).get("label", "Usuário App Store")))
+                updated_raw = str(entry.get("updated", {}).get("label", ""))
+                entry_id = str(entry.get("id", {}).get("label", ""))
+
+                full_body = f"{title}. {body}".strip(". ").strip() if title and title.lower() not in body.lower() else (body or title)
+                if len(full_body) < 6:
+                    continue
+                dedup_key = entry_id or f"{author}|{full_body[:100]}"
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+
+                pub_dt = datetime.now(timezone.utc)
+                if updated_raw:
+                    try:
+                        pub_dt = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
+                    except ValueError:
+                        pass
+
+                star_prefix = f"[Nota App Store: {rating_raw}/5★] " if rating_raw.isdigit() else ""
+                mentions.append(
+                    CollectedMention(
+                        source_connector="app_stores",
+                        platform="app_store",
+                        content_type="comment",
+                        parent_post_url=store_url,
+                        title=f"Avaliação {rating_raw}★ na Apple App Store — {app_label or system.name}",
+                        content=f"{star_prefix}{full_body}"[:2000],
+                        url=store_url,
+                        author=f"{author} (App Store)"[:180],
+                        matched_keyword=f"Apple App Store ({rating_raw}★)",
+                        published_at=pub_dt,
+                        bypass_relevance=True,
+                    )
+                )
+                if len(mentions) >= max_reviews:
+                    break
+        except Exception as exc:
+            logger.warning("Apple RSS review fetch failed (app_id=%s, page=%s): %s", app_id, page, exc)
+            break
+
+    return mentions
+
+
+def _fetch_google_play_reviews_sync(
+    system,
+    explicit_pkg_ids: list[str],
+    max_reviews: int = 35,
+) -> list[CollectedMention]:
+    """Fetch public Google Play Store reviews via google-play-scraper (free, no key)."""
+    try:
+        from google_play_scraper import Sort, reviews as gp_reviews, search as gp_search
+    except ImportError:
+        logger.info("google-play-scraper not installed; skipping Google Play Store reviews.")
+        return []
+
+    pkg_targets: list[tuple[str, str]] = [(pkg, system.name) for pkg in explicit_pkg_ids]
+
+    # Auto-discover Android app package if not explicitly listed in system.urls
+    if not pkg_targets:
+        profile = build_system_profile_tokens(system)
+        search_terms = profile.get("strong_phrases", [])[:2] or [system.name]
+        for term in search_terms:
+            if len(term.strip()) < 4:
+                continue
+            try:
+                found = gp_search(term.strip(), n_hits=5, lang="pt", country="br") or []
+                for app in found:
+                    pkg = str(app.get("appId") or "").strip()
+                    title = str(app.get("title") or "")
+                    dev = str(app.get("developer") or "")
+                    desc = str(app.get("description") or "")[:500]
+                    if not pkg:
+                        continue
+                    is_rel, score, _ = evaluate_mention_relevance(
+                        system,
+                        title=f"{title} {dev}",
+                        content=desc,
+                        url=f"https://play.google.com/store/apps/details?id={pkg}",
+                    )
+                    # Extra safety: app title or developer should strongly resemble system name/state
+                    norm_title = normalize_text(title)
+                    norm_name = normalize_text(system.name)
+                    if is_rel and (score >= 0.78 or norm_name in norm_title or norm_title in norm_name):
+                        pkg_targets.append((pkg, title or system.name))
+                        break
+                if pkg_targets:
+                    break
+            except Exception as exc:
+                logger.warning("Google Play search failed (%s): %s", term, exc)
+
+    mentions: list[CollectedMention] = []
+    for pkg, app_label in pkg_targets[:2]:
+        store_url = f"https://play.google.com/store/apps/details?id={pkg}&hl=pt_BR"
+        try:
+            result_list, _ = gp_reviews(
+                pkg,
+                lang="pt",
+                country="br",
+                sort=Sort.NEWEST,
+                count=max_reviews,
+            )
+            for rev in result_list or []:
+                body = strip_html(str(rev.get("content") or ""))
+                if len(body) < 6:
+                    continue
+                score_val = int(rev.get("score") or 0)
+                author = str(rev.get("userName") or "Usuário Google Play").strip()
+                rev_at = rev.get("at")
+                if isinstance(rev_at, datetime):
+                    pub_dt = rev_at if rev_at.tzinfo else rev_at.replace(tzinfo=timezone.utc)
+                else:
+                    pub_dt = datetime.now(timezone.utc)
+
+                star_prefix = f"[Nota Google Play: {score_val}/5★] " if 1 <= score_val <= 5 else ""
+                mentions.append(
+                    CollectedMention(
+                        source_connector="app_stores",
+                        platform="app_store",
+                        content_type="comment",
+                        parent_post_url=store_url,
+                        title=f"Avaliação {score_val}★ na Google Play — {app_label}",
+                        content=f"{star_prefix}{body}"[:2000],
+                        url=store_url,
+                        author=f"{author} (Google Play)"[:180],
+                        matched_keyword=f"Google Play ({score_val}★)",
+                        published_at=pub_dt,
+                        bypass_relevance=True,
+                    )
+                )
+        except Exception as exc:
+            logger.warning("Google Play reviews fetch failed (%s): %s", pkg, exc)
+
+    return mentions[:max_reviews]
+
+
+class AppStoreReviewsConnector(BaseConnector):
+    id = "app_stores"
+    name = "Google Play & Apple App Store (Avaliações Reais)"
+    category = "lojas_de_apps"
+    description = (
+        "Coleta avaliações e comentários reais de usuários (com nota de 1 a 5 estrelas) diretamente "
+        "da Google Play Store e Apple App Store gratuitamente (sem chave de API)."
+    )
+    requires_key = False
+    env_var = ""
+    platforms = ["app_store"]
+
+    async def collect(
+        self,
+        system,
+        runtime_config: dict[str, Any],
+        max_results: int = 35,
+        lookback_days: int = 365,
+    ) -> list[CollectedMention]:
+        play_ids, apple_ids = _extract_store_ids_from_urls(system)
+        mentions: list[CollectedMention] = []
+
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            # 1. Apple App Store reviews
+            apple_targets: list[tuple[str, str]] = [(aid, system.name) for aid in apple_ids]
+            if not apple_targets:
+                disc_id, disc_name = await _discover_apple_app_id(client, system)
+                if disc_id:
+                    apple_targets.append((disc_id, disc_name))
+
+            apple_tasks = [
+                _fetch_apple_reviews(client, aid, label, system, max_reviews=max(15, max_results // 2))
+                for aid, label in apple_targets[:2]
+            ]
+            # 2. Google Play Store reviews (in worker thread)
+            gp_task = asyncio.to_thread(
+                _fetch_google_play_reviews_sync,
+                system,
+                play_ids,
+                max(20, max_results),
+            )
+            results = await asyncio.gather(gp_task, *apple_tasks, return_exceptions=True)
+            for batch in results:
+                if isinstance(batch, list):
+                    mentions.extend(batch)
+
+        return mentions[: max_results * 2]

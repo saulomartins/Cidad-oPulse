@@ -216,6 +216,11 @@ export const api = {
       `/sentiment/cleanup-irrelevant${systemId ? `?system_id=${systemId}` : ""}`,
       { method: "POST" }
     ),
+  reanalyzeSentiment: (systemId?: number) =>
+    request<{ reanalyzed: number; systems: number }>(
+      `/sentiment/reanalyze${systemId ? `?system_id=${systemId}` : ""}`,
+      { method: "POST" }
+    ),
   getProblemDiagnostics: (params: {
     systemId?: number | null;
     days?: number | null;

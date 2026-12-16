@@ -32,7 +32,8 @@ from app.services.gemini_client import call_gemini_interaction
 from app.services.monitor_runner import ingest_collected_mentions, run_sentiment_scan
 from app.services.problem_analytics import build_problem_diagnostics
 from app.services.relevance import evaluate_mention_quality, evaluate_mention_relevance, strip_html
-from app.services.star_rating import build_project_star_ratings
+from app.services.sentiment import analyze_mentions_batch
+from app.services.star_rating import _STAR_RATING_CACHE, build_project_star_ratings
 from app.services.temporal import build_temporal_analysis, filter_mentions_by_scope, mention_timestamp
 
 router = APIRouter(prefix="/api/sentiment", tags=["sentiment"])
@@ -245,12 +246,14 @@ def cleanup_irrelevant_mentions(
             removed += 1
             continue
 
-        # Direct comments extracted from an already-relevant post (via Apify/Meta/YouTube)
+        # Direct comments extracted from an already-relevant post/app (via Apify/Meta/YouTube/App Stores/Storefront)
         # do not need to repeat the system name inside every short reply.
         if m.content_type == "comment" and m.source_connector in {
             "apify_social",
             "meta_api",
             "youtube",
+            "open_web_social",
+            "app_stores",
             "manual_import",
             "portal_cidadao",
         }:
@@ -273,6 +276,58 @@ def cleanup_irrelevant_mentions(
         "removed": removed,
         "cleaned_html": cleaned_html,
     }
+
+
+@router.post("/reanalyze")
+async def reanalyze_mentions_sentiment(
+    system_id: int | None = Query(default=None),
+    only_missing_reason: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    """Re-run AI sentiment analysis on existing mentions to ensure every item has a crisp 'por que da nota'."""
+    runtime_config = get_runtime_config(db)
+    q_sys = db.query(MonitoredSystem).filter(MonitoredSystem.is_active == True)  # noqa: E712
+    if system_id is not None:
+        q_sys = q_sys.filter(MonitoredSystem.id == system_id)
+    systems = q_sys.all()
+
+    updated = 0
+    for sys_obj in systems:
+        m_rows = db.query(Mention).filter(Mention.system_id == sys_obj.id).all()
+        if only_missing_reason:
+            m_rows = [
+                m for m in m_rows
+                if not (m.sentiment_reason or "").strip() or m.analyzed_by == "lexicon"
+            ]
+        if not m_rows:
+            continue
+        inputs = [
+            {
+                "platform": m.platform,
+                "content_type": m.content_type or "mention",
+                "title": m.title,
+                "content": m.content,
+            }
+            for m in m_rows
+        ]
+        analyzed = await analyze_mentions_batch(sys_obj.name, sys_obj.description, inputs, runtime_config)
+        for m, sent in zip(m_rows, analyzed):
+            m.sentiment = sent["sentiment"]
+            m.sentiment_score = sent["sentiment_score"]
+            m.confidence = sent["confidence"]
+            m.topics_json = json.dumps(sent["topics"], ensure_ascii=False)
+            m.summary = sent["summary"]
+            m.sentiment_reason = sent.get("sentiment_reason", "")
+            m.evidence_quote = sent.get("evidence_quote", "")
+            m.is_crisis_signal = sent["is_crisis_signal"]
+            m.analyzed_by = sent["analyzed_by"]
+            updated += 1
+
+        for k in [key for key in list(_STAR_RATING_CACHE.keys()) if key[0] == sys_obj.id]:
+            _STAR_RATING_CACHE.pop(k, None)
+
+    db.commit()
+    return {"reanalyzed": updated, "systems": len(systems)}
 
 
 @router.get("/problems", response_model=ProblemDiagnosticsOut)

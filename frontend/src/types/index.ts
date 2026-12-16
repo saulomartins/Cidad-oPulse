@@ -329,6 +329,10 @@ export interface ProjectStarRating {
   news_count: number;
   social_stars: number | null;
   social_count: number;
+  posts_stars?: number | null;
+  posts_count?: number;
+  comments_stars?: number | null;
+  comments_count?: number;
   store_stars?: number | null;
   store_count?: number;
   star_distribution: StarBucket[];

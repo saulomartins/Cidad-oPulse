@@ -11,11 +11,19 @@ from sqlalchemy.orm import Session
 from app.config import get_runtime_config
 from app.connectors import get_connector_registry
 from app.connectors.base import CollectedMention
+from app.connectors.open_web_social import fetch_youtube_public_comments
+from app.connectors.social_paid import ApifySocialConnector
 from app.models import JobRun, Mention, MonitoredSystem
 from app.services.awards_radar import run_awards_radar_for_system
 from app.services.notifier import send_notification
-from app.services.relevance import evaluate_mention_quality, evaluate_mention_relevance, strip_html
+from app.services.relevance import (
+    evaluate_mention_quality,
+    evaluate_mention_relevance,
+    is_specific_social_permalink,
+    strip_html,
+)
 from app.services.sentiment import analyze_mentions_batch
+from app.services.star_rating import _STAR_RATING_CACHE
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +153,112 @@ async def ingest_collected_mentions(
             )
 
     db.commit()
+    if new_saved > 0:
+        for k in [key for key in list(_STAR_RATING_CACHE.keys()) if key[0] == system.id]:
+            _STAR_RATING_CACHE.pop(k, None)
     return new_saved, filtered_out, crisis_highlights
+
+
+async def _harvest_comments_for_discovered_posts(
+    db: Session,
+    system: MonitoredSystem,
+    phase1_items: list[CollectedMention],
+    runtime_config: dict[str, Any],
+) -> list[CollectedMention]:
+    """
+    Phase 2 — Automatic Comment Harvesting:
+    1. Free public YouTube comments on top relevant YouTube videos (discovered now or already in DB without comments).
+    2. Instagram & Facebook comments via Apify (if APIFY_TOKEN configured) on top relevant IG/FB permalinks
+       discovered by OpenWebSocial / GeminiWeb / DB that don't yet have comments.
+    """
+    existing_comment_parents = {
+        row[0]
+        for row in db.query(Mention.parent_post_url)
+        .filter(Mention.system_id == system.id, Mention.content_type == "comment")
+        .all()
+        if row[0]
+    }
+    phase1_comment_parents = {
+        m.parent_post_url for m in phase1_items if m.content_type == "comment" and m.parent_post_url
+    }
+    covered_parents = existing_comment_parents | phase1_comment_parents
+
+    # Candidate YouTube video URLs (from phase 1 + recent DB videos without comments)
+    yt_candidates: list[str] = []
+    for m in phase1_items:
+        if m.platform == "youtube" and m.content_type != "comment" and m.url:
+            if m.url not in covered_parents and m.url not in yt_candidates:
+                yt_candidates.append(m.url)
+    db_yt = (
+        db.query(Mention.url)
+        .filter(
+            Mention.system_id == system.id,
+            Mention.platform == "youtube",
+            Mention.content_type != "comment",
+        )
+        .order_by(Mention.collected_at.desc())
+        .limit(10)
+        .all()
+    )
+    for (u,) in db_yt:
+        if u and u not in covered_parents and u not in yt_candidates:
+            yt_candidates.append(u)
+
+    harvest_tasks = [
+        fetch_youtube_public_comments(url, system, max_comments=25)
+        for url in yt_candidates[:5]
+    ]
+
+    # Candidate Instagram / Facebook permalinks for Apify comment extraction
+    if runtime_config.get("apify_token"):
+        ig_fb_candidates: list[str] = []
+        for m in phase1_items:
+            if (
+                m.platform in {"instagram", "facebook"}
+                and m.content_type != "comment"
+                and m.url
+                and is_specific_social_permalink(m.url, m.platform)
+                and m.url not in covered_parents
+                and m.url not in ig_fb_candidates
+            ):
+                ig_fb_candidates.append(m.url)
+        db_social = (
+            db.query(Mention.url, Mention.platform)
+            .filter(
+                Mention.system_id == system.id,
+                Mention.platform.in_(["instagram", "facebook"]),
+                Mention.content_type != "comment",
+            )
+            .order_by(Mention.collected_at.desc())
+            .limit(10)
+            .all()
+        )
+        for u, plat in db_social:
+            if (
+                u
+                and is_specific_social_permalink(u, plat)
+                and u not in covered_parents
+                and u not in ig_fb_candidates
+            ):
+                ig_fb_candidates.append(u)
+
+        apify = ApifySocialConnector()
+        for post_url in ig_fb_candidates[:4]:
+            harvest_tasks.append(
+                apify.collect_comments_from_post_url(post_url, system, runtime_config, max_comments=35)
+            )
+
+    if not harvest_tasks:
+        return []
+
+    batches = await asyncio.gather(*harvest_tasks, return_exceptions=True)
+    harvested: list[CollectedMention] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            harvested.extend(batch)
+        elif isinstance(batch, Exception):
+            logger.warning("Phase-2 comment harvest error: %s", batch)
+    return harvested
 
 
 async def run_sentiment_scan(
@@ -189,8 +302,9 @@ async def run_sentiment_scan(
         crisis_highlights: list[str] = []
 
         for system in systems:
+            # Phase 1: Broad collection across News, App Stores, Social Networks & Web (max_results=30)
             tasks = [
-                connector.collect(system, runtime_config, max_results=12, lookback_days=lookback_days)
+                connector.collect(system, runtime_config, max_results=30, lookback_days=lookback_days)
                 for connector in selected_connectors
                 if connector.is_configured(runtime_config)
             ]
@@ -202,6 +316,13 @@ async def run_sentiment_scan(
                     collected.extend(batch)
                 elif isinstance(batch, Exception):
                     logger.warning("Connector error during sentiment scan: %s", batch)
+
+            # Phase 2: Automatic comment harvesting on discovered YouTube videos & IG/FB posts
+            if not connector_ids or any(cid in {"open_web_social", "apify_social", "youtube"} for cid in connector_ids):
+                harvested_comments = await _harvest_comments_for_discovered_posts(
+                    db, system, collected, runtime_config
+                )
+                collected.extend(harvested_comments)
 
             total_found += len(collected)
             saved, filtered, crises = await ingest_collected_mentions(
