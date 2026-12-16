@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_runtime_config
 from app.connectors.base import CollectedMention
+from app.connectors.open_web_social import _extract_youtube_video_id, fetch_youtube_public_comments
 from app.connectors.social_paid import ApifySocialConnector
 from app.database import get_db
 from app.models import CitizenReview, Mention, MonitoredSystem
@@ -482,21 +483,35 @@ async def import_social_comments(payload: ImportCommentsRequest, db: Session = D
 
 @router.post("/fetch-post-comments")
 async def fetch_post_comments(payload: FetchPostCommentsRequest, db: Session = Depends(get_db)):
-    """Extract public comments directly from an Instagram or Facebook post URL using Apify."""
+    """Extract public comments directly from a YouTube video URL (free) or an Instagram/Facebook post URL (Apify)."""
     system = db.query(MonitoredSystem).filter(MonitoredSystem.id == payload.system_id).first()
     if not system:
         raise HTTPException(status_code=404, detail="Sistema não encontrado")
 
+    post_url = payload.post_url.strip()
     runtime_config = get_runtime_config(db)
+
+    # Free direct YouTube comment extraction (no API key or Apify needed!)
+    if _extract_youtube_video_id(post_url):
+        collected = await fetch_youtube_public_comments(
+            post_url, system, max_comments=payload.max_comments
+        )
+        saved, _filtered, crises = await ingest_collected_mentions(db, system, collected, runtime_config)
+        return {
+            "extracted": len(collected),
+            "saved": saved,
+            "crisis_signals": len(crises),
+        }
+
     if not runtime_config.get("apify_token"):
         raise HTTPException(
             status_code=400,
-            detail="Configure o APIFY_TOKEN em Conectores & Alertas para extrair comentários automaticamente por URL do Instagram/Facebook (ou use a aba 'Importar Texto / CSV').",
+            detail="Para Instagram/Facebook, configure o APIFY_TOKEN em Conectores & Acessos (ou cole um link do YouTube para extração gratuita, ou use a aba 'Importar Texto / CSV').",
         )
 
     apify = ApifySocialConnector()
     collected = await apify.collect_comments_from_post_url(
-        payload.post_url.strip(), system, runtime_config, max_comments=payload.max_comments
+        post_url, system, runtime_config, max_comments=payload.max_comments
     )
     saved, _filtered, crises = await ingest_collected_mentions(db, system, collected, runtime_config)
     return {

@@ -105,10 +105,31 @@ async def ingest_collected_mentions(
     if not unique_new:
         return 0, filtered_out, []
 
+    # Lookup parent post titles from DB + current batch so AI knows the exact video/post context for every comment!
+    parent_urls_needed = {m.parent_post_url for m in unique_new if m.content_type == "comment" and m.parent_post_url}
+    parent_title_map: dict[str, str] = {}
+    for m in unique_new:
+        if m.content_type != "comment" and m.url:
+            parent_title_map[m.url] = m.title
+    if parent_urls_needed:
+        db_parents = (
+            db.query(Mention.url, Mention.title)
+            .filter(Mention.system_id == system.id, Mention.url.in_(list(parent_urls_needed)))
+            .all()
+        )
+        for purl, ptitle in db_parents:
+            if purl and ptitle and purl not in parent_title_map:
+                parent_title_map[purl] = ptitle
+
     analysis_inputs = [
         {
             "platform": m.platform,
             "content_type": m.content_type or "mention",
+            "parent_post_title": str(
+                (m.extra.get("parent_title") if isinstance(m.extra, dict) else "")
+                or parent_title_map.get(m.parent_post_url, "")
+                or parent_title_map.get(m.url, "")
+            ),
             "title": m.title,
             "content": m.content,
         }
@@ -173,46 +194,63 @@ async def _harvest_comments_for_discovered_posts(
 ) -> list[CollectedMention]:
     """
     Phase 2 — Automatic Comment Harvesting:
-    1. Free public YouTube comments on top relevant YouTube videos (discovered now or already in DB without comments).
+    1. Free public YouTube comments on ALL relevant YouTube videos (prioritizing saved DB videos with 0 comments,
+       then newly discovered relevant videos, and refreshing videos with few comments to capture new ones).
     2. Instagram & Facebook comments via Apify (if APIFY_TOKEN configured) on top relevant IG/FB permalinks
        discovered by OpenWebSocial / GeminiWeb / DB that don't yet have comments.
     """
-    existing_comment_parents = {
-        row[0]
-        for row in db.query(Mention.parent_post_url)
+    comment_counts_by_parent: dict[str, int] = {}
+    for (purl,) in (
+        db.query(Mention.parent_post_url)
         .filter(Mention.system_id == system.id, Mention.content_type == "comment")
         .all()
-        if row[0]
-    }
+    ):
+        if purl:
+            comment_counts_by_parent[purl] = comment_counts_by_parent.get(purl, 0) + 1
+
     phase1_comment_parents = {
         m.parent_post_url for m in phase1_items if m.content_type == "comment" and m.parent_post_url
     }
-    covered_parents = existing_comment_parents | phase1_comment_parents
+    covered_social_parents = set(comment_counts_by_parent.keys()) | phase1_comment_parents
 
-    # Candidate YouTube video URLs (from phase 1 + recent DB videos without comments)
-    yt_candidates: list[str] = []
-    for m in phase1_items:
-        if m.platform == "youtube" and m.content_type != "comment" and m.url:
-            if m.url not in covered_parents and m.url not in yt_candidates:
-                yt_candidates.append(m.url)
-    db_yt = (
-        db.query(Mention.url)
+    # Candidate YouTube video URLs:
+    # 1) Saved DB YouTube videos with 0 comments FIRST (guarantees existing videos like Cyf4TO9-jl4 are NEVER starved!)
+    # 2) Newly discovered RELEVANT Phase-1 YouTube videos
+    # 3) Saved DB YouTube videos with < 15 comments (picks up newly posted comments; deduplication handles existing ones)
+    db_yt_rows = (
+        db.query(Mention.url, Mention.title)
         .filter(
             Mention.system_id == system.id,
             Mention.platform == "youtube",
             Mention.content_type != "comment",
         )
         .order_by(Mention.collected_at.desc())
-        .limit(10)
+        .limit(40)
         .all()
     )
-    for (u,) in db_yt:
-        if u and u not in covered_parents and u not in yt_candidates:
+    yt_candidates: list[str] = []
+    # 1. Saved DB videos without any comments yet
+    for u, _t in db_yt_rows:
+        if u and comment_counts_by_parent.get(u, 0) == 0 and u not in phase1_comment_parents and u not in yt_candidates:
+            yt_candidates.append(u)
+    # 2. Newly discovered RELEVANT Phase-1 videos (skip irrelevant videos before wasting comment-fetch slots!)
+    for m in phase1_items:
+        if m.platform == "youtube" and m.content_type != "comment" and m.url:
+            if m.url in yt_candidates or m.url in phase1_comment_parents:
+                continue
+            is_rel, _, _ = evaluate_mention_relevance(
+                system, title=m.title, content=m.content, url=m.url, matched_keyword=m.matched_keyword
+            )
+            if is_rel:
+                yt_candidates.append(m.url)
+    # 3. Saved DB videos with < 15 comments to catch newly added viewer comments
+    for u, _t in db_yt_rows:
+        if u and 0 < comment_counts_by_parent.get(u, 0) < 15 and u not in yt_candidates:
             yt_candidates.append(u)
 
     harvest_tasks = [
-        fetch_youtube_public_comments(url, system, max_comments=40)
-        for url in yt_candidates[:10]
+        fetch_youtube_public_comments(url, system, max_comments=45)
+        for url in yt_candidates[:25]
     ]
 
     # Candidate Instagram / Facebook permalinks for Apify comment extraction
@@ -224,7 +262,7 @@ async def _harvest_comments_for_discovered_posts(
                 and m.content_type != "comment"
                 and m.url
                 and is_specific_social_permalink(m.url, m.platform)
-                and m.url not in covered_parents
+                and m.url not in covered_social_parents
                 and m.url not in ig_fb_candidates
             ):
                 ig_fb_candidates.append(m.url)
@@ -236,14 +274,14 @@ async def _harvest_comments_for_discovered_posts(
                 Mention.content_type != "comment",
             )
             .order_by(Mention.collected_at.desc())
-            .limit(10)
+            .limit(15)
             .all()
         )
         for u, plat in db_social:
             if (
                 u
                 and is_specific_social_permalink(u, plat)
-                and u not in covered_parents
+                and u not in covered_social_parents
                 and u not in ig_fb_candidates
             ):
                 ig_fb_candidates.append(u)

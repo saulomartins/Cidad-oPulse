@@ -81,7 +81,7 @@ export function CommentImportModal({
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
               <MessageSquarePlus className="h-5 w-5 text-indigo-600" />
-              Analisar Comentários do Instagram & Facebook
+              Analisar Comentários do YouTube, Instagram &amp; Facebook
             </h2>
             <p className="text-xs text-slate-500">
               Extraia comentários diretamente de um post público ou cole/importe comentários para classificar sentimento e dores.
@@ -117,7 +117,7 @@ export function CommentImportModal({
                   : "bg-white text-slate-700 border border-slate-300 hover:bg-slate-100"
               }`}
             >
-              Extrair de URL de Post IG / FB (via Apify)
+              Extrair de URL (YouTube, IG ou FB)
             </button>
           </div>
         </div>
@@ -181,14 +181,14 @@ export function CommentImportModal({
             <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
               <Link2 className="h-3.5 w-3.5 text-indigo-600" />
               {mode === "post_url"
-                ? "URL do Post público no Instagram ou Facebook *"
-                : "URL do Post original (opcional — vincula todos os comentários ao post)"}
+                ? "URL do Vídeo no YouTube ou Post público no Instagram / Facebook *"
+                : "URL do Post/Vídeo original (opcional — vincula todos os comentários ao post)"}
             </label>
             <input
               required={mode === "post_url"}
               value={postUrl}
               onChange={(e) => setPostUrl(e.target.value)}
-              placeholder="https://www.instagram.com/p/... ou https://www.facebook.com/.../posts/..."
+              placeholder="https://www.youtube.com/watch?v=... ou https://www.instagram.com/p/..."
               className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
             />
           </div>
@@ -197,14 +197,16 @@ export function CommentImportModal({
             <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs text-indigo-900">
               {apifyConfigured ? (
                 <span>
-                  <strong>Apify conectado!</strong> Ao clicar em extrair, o sistema puxará automaticamente os
-                  comentários públicos deste post, analisará sentimento e agrupará os problemas relatados.
+                  <strong>Extração automática ativa!</strong> Cole links do <strong>YouTube</strong> (gratuito),{" "}
+                  <strong>Instagram</strong> ou <strong>Facebook</strong> (via Apify) para puxar os comentários
+                  públicos, classificar o sentimento com o contexto do vídeo/post e agrupar as dores relatadas.
                 </span>
               ) : (
                 <span>
-                  <strong>Atenção:</strong> o <code>APIFY_TOKEN</code> ainda não está configurado. Você pode
-                  inserir seu token em <strong>Conectores & Alertas</strong> ou usar agora mesmo a aba{" "}
-                  <strong>"Colar Comentários ou CSV"</strong> sem precisar de chave.
+                  <strong>YouTube liberado gratuitamente!</strong> Cole qualquer link do YouTube para extrair
+                  comentários sem chave de API. Para links do Instagram/Facebook, configure o{" "}
+                  <code>APIFY_TOKEN</code> em <strong>Conectores &amp; Acessos</strong> ou use a aba{" "}
+                  <strong>"Colar Comentários ou CSV"</strong>.
                 </span>
               )}
             </div>

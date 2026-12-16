@@ -192,6 +192,7 @@ async def analyze_mentions_batch(
                 "idx": idx,
                 "platform": it.get("platform", "web"),
                 "content_type": it.get("content_type", "mention"),
+                "parent_post_title": it.get("parent_post_title", "")[:220],
                 "title": it.get("title", "")[:250],
                 "content": it.get("content", "")[:600],
             }
@@ -202,8 +203,10 @@ async def analyze_mentions_batch(
 Descrição do sistema: {system_description[:400]}
 
 REGRA CRÍTICA DE RELEVÂNCIA (especialmente para content_type="comment"):
-- Marque "is_relevant": true SOMENTE se o texto falar diretamente do sistema "{system_name}", de suas funcionalidades, uso, usabilidade, desempenho, erros, tecnologia/IA ou impacto direto no trabalho/atendimento.
-- Marque "is_relevant": false se o comentário/notícia for sobre OUTRO sistema diferente (mesmo do mesmo órgão) ou aproveitar a postagem para reclamar de OUTROS assuntos sem ligação com o software (ex.: piso salarial, aumento de salário, pagamento/Fundeb sem citar o sistema, concurso, designação, saneamento básico, merenda, política geral) OU for apenas emoji/reação vaga.
+- Se content_type="comment" e houver "parent_post_title" (título do vídeo no YouTube ou post no Instagram/Facebook sobre "{system_name}"):
+  * Marque "is_relevant": true se o comentário reagir ao tema/problema daquela postagem — inclusive relatos práticos em primeira pessoa que não repetem o nome do sistema (ex.: "aconteceu comigo também", "estou com esse problema", "cansei disso", "não consigo preencher o formulário", "obrigado pelas dicas, resolveu", dúvidas sobre o passo a passo).
+  * Marque "is_relevant": false SOMENTE se o comentário desviar para assunto totalmente alheio ao serviço/sistema (ex.: piso salarial, aumento de salário, política geral, saneamento básico, merenda, spam, golpe) OU for apenas emoji/reação sem conteúdo.
+- Para notícias/posts (content_type != "comment"): marque "is_relevant": true se falar diretamente do sistema "{system_name}" ou do serviço específico que ele presta, e false se for sobre outro sistema diferente ou outro estado.
 
 CALIBRAÇÃO OBRIGATÓRIA DE SENTIMENTO (seja rigoroso e coerente):
 - "positivo" (score +0.35 a +1.0): elogios explícitos de usuários, premiações/reconhecimento, resultados positivos concretos ou cobertura destacando melhorias reais de agilidade/qualidade.

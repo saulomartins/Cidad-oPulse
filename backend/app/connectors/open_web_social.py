@@ -208,6 +208,16 @@ async def fetch_youtube_public_comments(
             if resp.status_code != 200:
                 return []
             html_body = resp.text
+            # Extract parent video title so AI sentiment analysis knows the exact video context for each comment
+            parent_title = ""
+            meta_t = re.search(r'<meta\s+name="title"\s+content="([^"]+)"', html_body)
+            if meta_t:
+                parent_title = strip_html(meta_t.group(1))
+            else:
+                tag_t = re.search(r"<title>(.*?)</title>", html_body, flags=re.IGNORECASE | re.DOTALL)
+                if tag_t:
+                    parent_title = re.sub(r"\s*-\s*YouTube\s*$", "", strip_html(tag_t.group(1)), flags=re.IGNORECASE).strip()
+
             key_m = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html_body)
             ver_m = re.search(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"', html_body)
             init_m = re.search(r"var ytInitialData = (\{.*?\});</script>", html_body)
@@ -223,7 +233,7 @@ async def fetch_youtube_public_comments(
 
             raw_comments: list[dict[str, str]] = []
             cur_token: str | None = token
-            for _page in range(2):
+            for _page in range(3):
                 if not cur_token or len(raw_comments) >= max_comments * 2:
                     break
                 next_resp = await client.post(
@@ -286,6 +296,7 @@ async def fetch_youtube_public_comments(
                         matched_keyword=f"Comentário YouTube ({system.name})",
                         published_at=_parse_relative_pt_date(c.get("published", "")),
                         bypass_relevance=True,
+                        extra={"parent_title": parent_title} if parent_title else {},
                     )
                 )
                 if len(mentions) >= max_comments:
@@ -498,10 +509,23 @@ class OpenWebSocialConnector(BaseConnector):
             ]
 
         timelimit = _timelimit_from_days(lookback_days) if lookback_days <= 31 else None
-        yt_rows, ddgs_rows = await asyncio.gather(
-            _search_youtube_public(video_query, max_items=15),
+        yt_queries = [video_query]
+        if is_compound_service:
+            # Also search YouTube with a shorter natural subject query (e.g. "Transferência Veículo MG")
+            # so citizen videos like "Transferência de veículos online (Veículo não aparece no MG cidadão)" are found!
+            short_yt = f"{subj_pair}{geo_suffix}".strip()
+            if short_yt and short_yt.lower() != video_query.lower():
+                yt_queries.append(short_yt)
+
+        yt_tasks = [_search_youtube_public(q, max_items=15) for q in yt_queries]
+        gathered = await asyncio.gather(
+            *yt_tasks,
             asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 12),
         )
+        yt_rows: list[dict[str, Any]] = []
+        for batch in gathered[:-1]:
+            yt_rows.extend(batch)
+        ddgs_rows = gathered[-1]
         seen_all: set[str] = set()
         raw_rows: list[dict[str, Any]] = []
         for row in yt_rows + ddgs_rows:

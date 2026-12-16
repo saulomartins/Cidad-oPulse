@@ -264,6 +264,7 @@ class ApifySocialConnector(BaseConnector):
                     matched_keyword=f"Comentário Instagram ({system.name})",
                     published_at=_parse_iso_dt(c.get("timestamp") or post.get("timestamp")),
                     bypass_relevance=True,
+                    extra={"parent_title": caption[:220]} if caption else {},
                 )
             )
 

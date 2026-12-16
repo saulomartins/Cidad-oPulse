@@ -1360,6 +1360,88 @@ def test_compound_service_name_and_instagram_portal_discovery():
     assert all(len(t) <= 24 for t in tags)
 
 
+def test_youtube_comments_parent_title_context_and_direct_url_extraction(client: TestClient, monkeypatch):
+    from datetime import datetime, timezone
+    import app.routers.sentiment as sent_router_mod
+    import app.services.monitor_runner as runner_mod
+    from app.connectors.base import CollectedMention
+    from app.services.relevance import evaluate_comment_relevance
+
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    systems = client.get("/api/systems").json()
+    sys_id = systems[0]["id"]
+
+    # 1. Verify realistic YouTube comments (like those from watch?v=Cyf4TO9-jl4) pass comment relevance
+    yt_comments_samples = [
+        "Aconteceu comigo também vendi uma moto ficou tudo certo, mas a moto não aparece no App MG",
+        "Obrigado pelas dicas, estou com esse problema e já mandei os tickets conforme você sugeriu",
+        "infelizmente não tem como preencher o formulario pelo site do detran. Complicado demais",
+        "Eu cansei disso! Direto acontece isso cmg",
+    ]
+    for sample_txt in yt_comments_samples:
+        ok, reason = evaluate_comment_relevance(None, sample_txt)
+        assert ok is True, f"YouTube comment should pass: {sample_txt} ({reason})"
+
+    # 2. Verify POST /api/sentiment/fetch-post-comments handles YouTube URLs FREE (no APIFY_TOKEN)
+    #    AND forwards parent_post_title into analyze_mentions_batch so AI keeps context-dependent comments!
+    captured_inputs: list[dict] = []
+
+    async def fake_fetch_yt(video_url, system, max_comments=45):
+        return [
+            CollectedMention(
+                source_connector="open_web_social",
+                platform="youtube",
+                content_type="comment",
+                parent_post_url="https://www.youtube.com/watch?v=Cyf4TO9-jl4",
+                title="Comentário de @jonatham.felipe (YouTube)",
+                content="Eu cansei disso! Direto acontece isso cmg",
+                url="https://www.youtube.com/watch?v=Cyf4TO9-jl4",
+                author="@jonatham.felipe",
+                matched_keyword="Comentário YouTube",
+                published_at=datetime.now(timezone.utc),
+                bypass_relevance=True,
+                extra={"parent_title": "Transferência de veículos online (Veículo não aparece no MG cidadão)"},
+            )
+        ]
+
+    async def fake_analyze(sys_name, sys_desc, items, cfg):
+        captured_inputs.extend(items)
+        return [
+            {
+                "is_relevant": True,
+                "sentiment": "negativo",
+                "sentiment_score": -0.8,
+                "confidence": 0.9,
+                "topics": ["bug/estabilidade"],
+                "summary": "Frustração recorrente com falha na transferência online.",
+                "sentiment_reason": "Cidadão relata que o problema acontece repetidamente.",
+                "evidence_quote": "Eu cansei disso! Direto acontece isso cmg",
+                "is_crisis_signal": False,
+                "analyzed_by": "test-ai",
+            }
+            for _ in items
+        ]
+
+    monkeypatch.setattr(sent_router_mod, "fetch_youtube_public_comments", fake_fetch_yt)
+    monkeypatch.setattr(runner_mod, "analyze_mentions_batch", fake_analyze)
+
+    resp = client.post(
+        "/api/sentiment/fetch-post-comments",
+        json={
+            "system_id": sys_id,
+            "post_url": "https://www.youtube.com/watch?v=Cyf4TO9-jl4",
+            "max_comments": 40,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["extracted"] == 1
+    assert data["saved"] == 1
+    assert len(captured_inputs) == 1
+    assert captured_inputs[0]["parent_post_title"] == "Transferência de veículos online (Veículo não aparece no MG cidadão)"
+
+
+
 
 
 

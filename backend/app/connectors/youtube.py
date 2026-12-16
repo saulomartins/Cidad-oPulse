@@ -129,6 +129,7 @@ class YouTubeConnector(BaseConnector):
                                             matched_keyword=f"Comentário YouTube ({system.name})",
                                             published_at=c_dt,
                                             bypass_relevance=True,
+                                            extra={"parent_title": str(snippet.get("title", ""))[:220]},
                                         )
                                     )
                         except Exception as c_exc:
