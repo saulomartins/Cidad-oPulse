@@ -255,8 +255,8 @@ class AppStoreReviewsConnector(BaseConnector):
     name = "Google Play & Apple App Store (Avaliações Reais)"
     category = "lojas_de_apps"
     description = (
-        "Coleta avaliações e comentários reais de usuários (com nota de 1 a 5 estrelas) diretamente "
-        "da Google Play Store e Apple App Store gratuitamente (sem chave de API)."
+        "Coleta avaliações e comentários reais (1 a 5 estrelas) da Google Play Store e Apple App Store "
+        "EXCLUSIVAMENTE para sistemas que possuam o link oficial da loja cadastrado em URLs do Sistema."
     )
     requires_key = False
     env_var = ""
@@ -269,29 +269,31 @@ class AppStoreReviewsConnector(BaseConnector):
         max_results: int = 35,
         lookback_days: int = 365,
     ) -> list[CollectedMention]:
+        # STRICT POLICY: Only collect mobile store reviews when the system explicitly registers
+        # its official play.google.com or apps.apple.com URL in urls_json.
+        # Web-only systems (e.g. SIMADE) will NEVER receive reviews from other apps.
         play_ids, apple_ids = _extract_store_ids_from_urls(system)
+        if not play_ids and not apple_ids:
+            return []
+
         mentions: list[CollectedMention] = []
 
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-            # 1. Apple App Store reviews
-            apple_targets: list[tuple[str, str]] = [(aid, system.name) for aid in apple_ids]
-            if not apple_targets:
-                disc_id, disc_name = await _discover_apple_app_id(client, system)
-                if disc_id:
-                    apple_targets.append((disc_id, disc_name))
-
-            apple_tasks = [
-                _fetch_apple_reviews(client, aid, label, system, max_reviews=max(15, max_results // 2))
-                for aid, label in apple_targets[:2]
-            ]
-            # 2. Google Play Store reviews (in worker thread)
-            gp_task = asyncio.to_thread(
-                _fetch_google_play_reviews_sync,
-                system,
-                play_ids,
-                max(20, max_results),
-            )
-            results = await asyncio.gather(gp_task, *apple_tasks, return_exceptions=True)
+            tasks = []
+            for aid in apple_ids[:2]:
+                tasks.append(
+                    _fetch_apple_reviews(client, aid, system.name, system, max_reviews=max(15, max_results // 2))
+                )
+            if play_ids:
+                tasks.append(
+                    asyncio.to_thread(
+                        _fetch_google_play_reviews_sync,
+                        system,
+                        play_ids,
+                        max(20, max_results),
+                    )
+                )
+            results = await asyncio.gather(*tasks, return_exceptions=True)
             for batch in results:
                 if isinstance(batch, list):
                     mentions.extend(batch)

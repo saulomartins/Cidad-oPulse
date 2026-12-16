@@ -214,7 +214,8 @@ def cleanup_irrelevant_mentions(
     if system_id is not None:
         q = q.filter(Mention.system_id == system_id)
     mentions = q.all()
-    systems_by_id = {s.id: s for s in db.query(MonitoredSystem).all()}
+    all_systems = db.query(MonitoredSystem).all()
+    systems_by_id = {s.id: s for s in all_systems}
 
     removed = 0
     cleaned_html = 0
@@ -224,6 +225,7 @@ def cleanup_irrelevant_mentions(
         sys_obj = systems_by_id.get(m.system_id)
         if not sys_obj:
             continue
+        other_systems = [s for s in all_systems if s.id != sys_obj.id]
 
         new_title = strip_html(m.title)
         new_content = strip_html(m.content)
@@ -238,8 +240,9 @@ def cleanup_irrelevant_mentions(
             content_type=m.content_type or "mention",
             title=m.title,
             content=m.content,
-            url=m.url,
+            url=m.url or m.parent_post_url or "",
             system=sys_obj,
+            other_systems=other_systems,
         )
         if not ok_quality:
             db.delete(m)

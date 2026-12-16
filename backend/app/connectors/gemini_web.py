@@ -56,8 +56,18 @@ class GeminiWebSearchConnector(BaseConnector):
         location_parts = [p for p in [getattr(system, "municipality", ""), getattr(system, "state_uf", ""), system.country] if p]
         location_str = " / ".join(location_parts) or system.country
 
+        has_store_url = any(
+            any(dom in str(u).lower() for dom in ("play.google.com", "apps.apple.com", "itunes.apple.com"))
+            for u in urls
+        )
+        store_instruction = (
+            "Inclua avaliações da Google Play / Apple App Store APENAS da URL oficial do app listada acima."
+            if has_store_url
+            else f'ATENÇÃO: "{system.name}" NÃO possui aplicativo cadastrado na Google Play ou Apple App Store. NUNCA retorne links ou páginas de play.google.com ou apps.apple.com (mesmo que outro app do mesmo órgão cite "{system.name}" na descrição!).'
+        )
+
         prompt = f"""Você é um analista de monitoramento digital e reputação de sistemas públicos/cívicos.
-Pesquise na internet e em páginas públicas de redes sociais (notícias, portais, Reclame Aqui, Google Play/App Store, YouTube, X/Twitter, Instagram, Facebook, LinkedIn, Reddit e fóruns) por menções reais publicadas nos {window_text} sobre o sistema abaixo.
+Pesquise na internet e em páginas públicas de redes sociais (notícias, portais, Reclame Aqui, YouTube, X/Twitter, Instagram, Facebook, LinkedIn, Reddit e fóruns) por menções reais publicadas nos {window_text} sobre o sistema abaixo.
 
 SISTEMA MONITORADO:
 - Nome: {system.name}
@@ -68,9 +78,10 @@ SISTEMA MONITORADO:
 - Palavras-chave / aliases: {", ".join(terms)}
 
 INSTRUÇÕES IMPORTANTES:
-1. Busque menções reais e recentes (elogios, reclamações, notícias, avaliações de usuários, discussões em redes sociais ou fóruns) que sejam ESTRITAMENTE sobre este sistema específico ({system.name} — {system.citizen_area}, {system.organization_type}).
-2. DESCARTE completamente resultados sobre outros assuntos que apenas compartilhem uma sigla parecida (ex.: esportes, Fórmula 1, empresas ou órgãos de outros estados/países sem relação com o sistema descrito).
-3. NUNCA invente URLs ou menções fictícias. Retorne apenas resultados reais encontrados na busca com links diretos reais.
+1. Busque menções reais e recentes (elogios, reclamações, notícias, avaliações de usuários, discussões em redes sociais ou fóruns) cujo ASSUNTO PRINCIPAL seja ESTRITAMENTE "{system.name}" ({system.citizen_area}, {system.organization_type}).
+2. {store_instruction}
+3. DESCARTE completamente matérias ou páginas cujo foco seja OUTRO sistema/aplicativo do mesmo órgão (ex.: não atribua páginas do Minha Escola MG, Conexão Escola ou outros apps ao {system.name} só porque o texto menciona integração) ou outro estado/país.
+4. NUNCA invente URLs ou menções fictícias. Retorne apenas resultados reais encontrados na busca com links diretos reais.
 4. Retorne EXCLUSIVAMENTE um JSON válido com a estrutura:
 {{
   "mentions": [

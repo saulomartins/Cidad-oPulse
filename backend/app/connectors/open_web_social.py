@@ -434,7 +434,6 @@ class OpenWebSocialConnector(BaseConnector):
             (f'"{primary_label}"{effective_geo} (youtube OR instagram OR facebook OR tiktok)', f"{primary_label} (Redes Sociais)", "web"),
             (f"site:reclameaqui.com.br {id_clause}{effective_geo}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
             (f"(site:x.com OR site:linkedin.com OR site:tiktok.com) {id_clause}{effective_geo}", f"{primary_label} (X/LinkedIn/TikTok)", "web"),
-            (f"(site:play.google.com OR site:apps.apple.com) {id_clause}{effective_geo}", f"{primary_label} (Lojas de Apps)", "app_store"),
             (f"{id_clause}{effective_geo} (reclamação OR erro OR lentidão OR avaliação OR opinião OR elogio)", f"{primary_label} (Opiniões Web)", "web"),
         ]
 

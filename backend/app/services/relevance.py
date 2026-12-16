@@ -560,6 +560,123 @@ def evaluate_comment_relevance(system, comment_text: str) -> tuple[bool, str]:
     return True, "OK"
 
 
+def is_app_store_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    return any(dom in low for dom in ("play.google.com", "apps.apple.com", "itunes.apple.com"))
+
+
+def system_explicitly_owns_app_store_url(system, url: str) -> tuple[bool, str]:
+    """Return True ONLY if system.urls_json explicitly lists this exact Google Play package ID or Apple App ID."""
+    if system is None:
+        return False, "Sistema não informado."
+    try:
+        raw_urls = json.loads(system.urls_json or "[]")
+    except json.JSONDecodeError:
+        raw_urls = []
+
+    low_url = (url or "").strip().lower()
+    has_any_store_url = False
+    for u in raw_urls:
+        u_low = str(u).strip().lower()
+        if not u_low:
+            continue
+        if is_app_store_url(u_low):
+            has_any_store_url = True
+        if "play.google.com/store/apps/details" in u_low and "play.google.com/store/apps/details" in low_url:
+            m1 = re.search(r"[?&]id=([a-z0-9._-]+)", u_low)
+            m2 = re.search(r"[?&]id=([a-z0-9._-]+)", low_url)
+            if m1 and m2 and m1.group(1) == m2.group(1):
+                return True, f"App explicitamente vinculado nas URLs do sistema ({m1.group(1)})."
+        if ("apps.apple.com" in u_low or "itunes.apple.com" in u_low) and (
+            "apps.apple.com" in low_url or "itunes.apple.com" in low_url
+        ):
+            m1 = re.search(r"/id(\d{6,15})", u_low)
+            m2 = re.search(r"/id(\d{6,15})", low_url)
+            if m1 and m2 and m1.group(1) == m2.group(1):
+                return True, f"App explicitamente vinculado nas URLs do sistema (id{m1.group(1)})."
+
+    if not has_any_store_url:
+        return (
+            False,
+            f"O sistema '{system.name}' não possui link de aplicativo na Google Play ou Apple App Store cadastrado em suas URLs oficiais.",
+        )
+    return (
+        False,
+        f"Link de loja de apps ({url[:80]}) não corresponde ao aplicativo oficial cadastrado para '{system.name}'.",
+    )
+
+
+def _extract_primary_name_variants(system) -> tuple[list[str], list[str]]:
+    """Return (phrase_variants, compact_slug_variants) derived strictly from system.name."""
+    raw_name = (getattr(system, "name", "") or "").strip()
+    parts = [p.strip(" ()[]-") for p in re.split(r"[()–—|]+", raw_name) if len(p.strip(" ()[]-")) >= 3]
+    phrases: list[str] = []
+    slugs: list[str] = []
+    for p in parts:
+        norm_p = normalize_text(p)
+        if len(norm_p) >= 3 and p not in phrases:
+            phrases.append(p)
+        # Also strip trailing Brazilian UF for multi-word names (e.g. "Minha Escola MG" -> "Minha Escola")
+        words = norm_p.split()
+        if len(words) >= 3 and words[-1].upper() in BRAZIL_STATES:
+            core = " ".join(words[:-1])
+            if len(core) >= 8 and core not in phrases:
+                phrases.append(core)
+        compact = re.sub(r"[^a-z0-9]", "", norm_p.replace("+", "mais"))
+        if len(compact) >= 6 and compact not in slugs:
+            slugs.append(compact)
+    return phrases, slugs
+
+
+def is_about_another_monitored_system(
+    system,
+    other_systems: list[Any] | None,
+    title: str,
+    url: str,
+) -> tuple[bool, str]:
+    """
+    Prevent cross-system pollution when an agency monitors multiple systems (e.g. SIMADE + Minha Escola MG + DED+).
+    If the mention's TITLE or URL explicitly identifies another monitored system as its primary subject
+    and does NOT mention the target system in the TITLE or URL, reject it for the target system!
+    """
+    if not system or not other_systems:
+        return False, ""
+
+    title_norm = normalize_text(title or "")
+    url_norm = normalize_text((url or "").replace("-", " ").replace("_", " ").replace("/", " "))
+    url_compact = re.sub(r"[^a-z0-9]", "", (url or "").lower())
+    title_and_url = f"{title_norm} {url_norm}"
+
+    own_phrases, own_slugs = _extract_primary_name_variants(system)
+    mentions_own_in_title_or_url = any(_contains_phrase(title_and_url, p) for p in own_phrases) or any(
+        sl in url_compact for sl in own_slugs
+    )
+    if mentions_own_in_title_or_url:
+        return False, ""
+
+    for sibling in other_systems:
+        if getattr(sibling, "id", None) == getattr(system, "id", None):
+            continue
+        sib_phrases, sib_slugs = _extract_primary_name_variants(sibling)
+        # Check if sibling's exact product domain is in URL
+        sib_profile = build_system_profile_tokens(sibling)
+        if any(dom in (url or "").lower() for dom in sib_profile.get("product_domains", [])):
+            return (
+                True,
+                f"Link pertence diretamente ao domínio/app de outro sistema monitorado ('{sibling.name}'), não a '{system.name}'.",
+            )
+        matches_sibling = any(_contains_phrase(title_and_url, p) for p in sib_phrases) or any(
+            sl in url_compact for sl in sib_slugs
+        )
+        if matches_sibling:
+            return (
+                True,
+                f"Título/link tem como assunto principal outro sistema monitorado ('{sibling.name}'), não '{system.name}'.",
+            )
+
+    return False, ""
+
+
 def is_app_title_matching_system(
     app_title: str,
     app_context: str,
@@ -759,34 +876,35 @@ def evaluate_mention_quality(
     content: str,
     url: str,
     system=None,
+    other_systems: list[Any] | None = None,
 ) -> tuple[bool, str]:
     """
     Verify data provenance & integrity before saving or keeping a mention:
     - Rejects bot/engagement spam comments.
+    - Strictly blocks ANY Google Play / Apple App Store URL or review unless the system
+      explicitly registers that exact app URL in system.urls_json.
+    - Prevents cross-system pollution (e.g. a Minha Escola MG article/app leaking into SIMADE).
     - Rejects corrupted multi-result search-engine concatenations.
     - Rejects generic non-permalink social pages from web search.
     - Rejects Facebook/Instagram web-search sidebar leaks where the post title/URL is
       actually about a completely different topic.
     """
+    if system is not None and (
+        platform == "app_store" or source_connector == "app_stores" or is_app_store_url(url)
+    ):
+        ok_store, store_reason = system_explicitly_owns_app_store_url(system, url)
+        if not ok_store:
+            return False, store_reason
+
+    if system is not None and other_systems and source_connector != "portal_cidadao":
+        is_other, other_reason = is_about_another_monitored_system(system, other_systems, title, url)
+        if is_other:
+            return False, other_reason
+
     if content_type == "comment":
         ok_comment, comment_reason = evaluate_comment_relevance(system, content or title)
         if not ok_comment:
             return False, comment_reason
-
-    if platform == "app_store" and system is not None:
-        # Extract real app name if title follows our "Avaliação X★ na Google Play — <App Name>" format
-        app_label = title
-        m_store = re.search(r"(?:Google Play|Apple App Store)\s*[—–-]\s*(.+)$", title or "", flags=re.IGNORECASE)
-        if m_store:
-            app_label = m_store.group(1).strip()
-        ok_app, app_reason = is_app_title_matching_system(
-            app_title=app_label,
-            app_context=f"{title} {content}",
-            app_url=url,
-            system=system,
-        )
-        if not ok_app:
-            return False, app_reason
 
     if source_connector in {"open_web_social", "gemini_web"}:
         if is_corrupted_search_snippet(title, content):

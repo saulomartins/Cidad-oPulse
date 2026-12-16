@@ -988,52 +988,83 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
     assert re_resp.status_code == 200
     assert "reanalyzed" in re_resp.json()
 
-    # 5. Regression guard: web-only system (SIMADE) MUST NEVER absorb Play/App Store reviews of another app
-    #    (even if that other app's description says "integrado ao SIMADE"!)
+    # 5. Regression guard: web-only system (SIMADE) MUST NEVER absorb Play/App Store links/reviews
+    #    OR articles whose primary subject is a sibling system (Minha Escola MG)!
+    import asyncio
+    from app.connectors.app_stores import AppStoreReviewsConnector
     from app.services.relevance import evaluate_mention_quality, is_app_title_matching_system
 
     simade = MonitoredSystem(
+        id=101,
         name="SIMADE",
         description="Sistema Mineiro de Administração Escolar da SEE-MG",
         state_uf="MG",
         urls_json='["https://www.simadeweb.educacao.mg.gov.br/"]',
         keywords_json='["SIMADE", "SEE-MG", "Educação MG"]',
     )
-    ok_wrong1, _ = is_app_title_matching_system(
-        app_title="Minha Escola MG",
-        app_context="Governo de Minas Gerais. Aplicativo oficial integrado ao SIMADE para consulta escolar.",
-        app_url="https://play.google.com/store/apps/details?id=br.gov.mg.educacao.minhaescola",
-        system=simade,
-    )
-    assert ok_wrong1 is False
-
-    ok_wrong2, _ = evaluate_mention_quality(
-        source_connector="app_stores",
-        platform="app_store",
-        content_type="comment",
-        title="Avaliação 1★ na Google Play — Conexão Escola 3.0",
-        content="[Nota Google Play: 1/5★] App trava ao abrir o boletim do SIMADE.",
-        url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.conexaoescola",
-        system=simade,
-    )
-    assert ok_wrong2 is False
-
-    # Meanwhile, the real mobile app (Minha Escola MG) MUST match its own Play Store / App Store listing,
-    # while still rejecting apps from other states (e.g. Minha Escola SP)!
     minha_escola = MonitoredSystem(
+        id=102,
         name="Minha Escola MG",
         description="Aplicativo oficial da SEE-MG para alunos e responsáveis acompanharem boletim.",
         state_uf="MG",
-        urls_json='["https://educacao.mg.gov.br/minha-escola-mg"]',
+        urls_json='["https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola"]',
     )
-    ok_right, _ = is_app_title_matching_system(
-        app_title="Minha Escola MG",
-        app_context="PRODEMGE - Governo do Estado de Minas Gerais",
-        app_url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola",
-        system=minha_escola,
-    )
-    assert ok_right is True
 
+    # 5a. AppStoreReviewsConnector MUST return [] immediately for web-only SIMADE (no store URL registered)
+    assert asyncio.run(AppStoreReviewsConnector().collect(simade, {})) == []
+
+    # 5b. Even if Gemini/Web returns an Apple/Google store URL tagged as "news" or "web" with "SIMADE" in title -> REJECTED!
+    ok_store_leak_apple, _ = evaluate_mention_quality(
+        source_connector="gemini_web",
+        platform="news",
+        content_type="mention",
+        title="SIMADE — App na Apple App Store",
+        content="Aplicativo Minha Escola MG integrado ao SIMADE na Apple App Store.",
+        url="https://apps.apple.com/br/app/minha-escola-mg/id1481234567",
+        system=simade,
+        other_systems=[minha_escola],
+    )
+    assert ok_store_leak_apple is False
+
+    ok_store_leak_play, _ = evaluate_mention_quality(
+        source_connector="open_web_social",
+        platform="web",
+        content_type="mention",
+        title="Minha Escola MG - Apps no Google Play",
+        content="Consulta integrada ao SIMADE.",
+        url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola",
+        system=simade,
+        other_systems=[minha_escola],
+    )
+    assert ok_store_leak_play is False
+
+    # 5c. News article whose TITLE is about Minha Escola MG (sibling system) MUST NOT be attached to SIMADE!
+    ok_sibling_news, _ = evaluate_mention_quality(
+        source_connector="google_news",
+        platform="news",
+        content_type="mention",
+        title="Aplicativo Minha Escola MG ganha atualização na Google Play e App Store",
+        content="O aplicativo Minha Escola MG, integrado ao SIMADE da SEE-MG, facilita o acesso ao boletim.",
+        url="https://agenciaminas.mg.gov.br/noticia/minha-escola-mg-atualizacao",
+        system=simade,
+        other_systems=[minha_escola],
+    )
+    assert ok_sibling_news is False
+
+    # 5d. Meanwhile, Minha Escola MG WITH its registered Play Store URL MUST pass cleanly!
+    ok_right_store, _ = evaluate_mention_quality(
+        source_connector="app_stores",
+        platform="app_store",
+        content_type="comment",
+        title="Avaliação 5★ na Google Play — Minha Escola MG",
+        content="[Nota Google Play: 5/5★] Aplicativo ótimo para ver notas da escola.",
+        url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola&hl=pt_BR",
+        system=minha_escola,
+        other_systems=[simade],
+    )
+    assert ok_right_store is True
+
+    # 5e. Still verify strict app-title helper rejects out-of-state apps
     ok_other_state, _ = is_app_title_matching_system(
         app_title="Minha Escola SP",
         app_context="Secretaria da Educação do Estado de São Paulo",

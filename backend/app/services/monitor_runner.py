@@ -45,6 +45,11 @@ async def ingest_collected_mentions(
         .filter(Mention.system_id == system.id)
         .all()
     }
+    other_systems = (
+        db.query(MonitoredSystem)
+        .filter(MonitoredSystem.is_active == True, MonitoredSystem.id != system.id)  # noqa: E712
+        .all()
+    )
     unique_new: list[CollectedMention] = []
     seen_local: set[str] = set()
     filtered_out = 0
@@ -63,8 +68,9 @@ async def ingest_collected_mentions(
             content_type=item.content_type or "mention",
             title=item.title,
             content=item.content,
-            url=item.url,
+            url=item.url or item.parent_post_url or "",
             system=system,
+            other_systems=other_systems,
         )
         if not ok_quality:
             filtered_out += 1
