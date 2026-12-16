@@ -226,6 +226,7 @@ def cleanup_irrelevant_mentions(
 
     removed = 0
     cleaned_html = 0
+    removed_parent_urls: set[tuple[int, str]] = set()
     for m in mentions:
         if m.source_connector == "seed":
             continue
@@ -252,6 +253,8 @@ def cleanup_irrelevant_mentions(
             other_systems=other_systems,
         )
         if not ok_quality:
+            if m.content_type != "comment" and m.url:
+                removed_parent_urls.add((m.system_id, m.url))
             db.delete(m)
             removed += 1
             continue
@@ -275,10 +278,29 @@ def cleanup_irrelevant_mentions(
             content=m.content,
             url=m.url,
             matched_keyword=m.matched_keyword,
+            author=m.author,
         )
         if not is_rel:
+            if m.content_type != "comment" and m.url:
+                removed_parent_urls.add((m.system_id, m.url))
             db.delete(m)
             removed += 1
+
+    # Cascade-remove child comments belonging to any parent video/post removed above (e.g. out-of-state videos)
+    if removed_parent_urls:
+        for sys_id_rm, purl_rm in removed_parent_urls:
+            child_rows = (
+                db.query(Mention)
+                .filter(
+                    Mention.system_id == sys_id_rm,
+                    Mention.content_type == "comment",
+                    Mention.parent_post_url == purl_rm,
+                )
+                .all()
+            )
+            for child in child_rows:
+                db.delete(child)
+                removed += 1
 
     db.commit()
     if removed > 0:

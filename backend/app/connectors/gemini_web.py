@@ -85,7 +85,7 @@ INSTRUÇÕES IMPORTANTES:
 1. Busque tanto pelo nome exato "{system.name}" quanto por variações naturais usadas pela imprensa e pelos cidadãos (ex.: "Portal do Cidadão" vs "Portal Cidadão", singular/plural e termos do serviço prestado).
 2. Priorize MATÉRIAS JORNALÍSTICAS, PORTAIS LOCAIS/REGIONAIS DE NOTÍCIAS, reclamações, críticas, relatos de problemas e elogios reais — NÃO retorne apenas páginas estáticas de serviço `.gov.br`.
 3. {store_instruction}
-4. DESCARTE completamente matérias sobre OUTRO sistema/serviço ou outro estado/país fora de {location_str}.
+4. REGRA GEOGRÁFICA OBRIGATÓRIA: Este sistema pertence EXCLUSIVAMENTE a {location_str}. Retorne SOMENTE matérias que comprovadamente tratem de {location_str} (governo estadual, órgãos locais ou cidades de {location_str}). DESCARTE matérias genéricas nacionais sem vínculo com {location_str}, de outros estados (ex.: SP, RJ, PR, BA, GO, RS, CE, DF) ou de outro sistema.
 5. NUNCA invente URLs ou menções fictícias. Retorne apenas resultados reais encontrados no Google Search com links diretos reais.
 6. Retorne EXCLUSIVAMENTE um JSON válido com a estrutura:
 {{
@@ -118,7 +118,7 @@ INSTRUÇÕES IMPORTANTES:
 1. Busque posts e reels no Instagram (inclusive de portais de notícias locais/regionais no Instagram, contas de cidades, perfis governamentais e criadores), publicações no Facebook e vídeos no YouTube usando o nome "{system.name}" e variações naturais do serviço (sem exigir frase exata rígida).
 2. Retorne APENAS links diretos reais de publicações/reels/vídeos (`/p/`, `/reel/`, `/posts/`, `watch?v=`, `/status/`). NUNCA invente links.
 3. {store_instruction}
-4. DESCARTE conteúdo de outros estados fora de {location_str} ou de outros sistemas não relacionados.
+4. REGRA GEOGRÁFICA OBRIGATÓRIA: Este sistema pertence EXCLUSIVAMENTE a {location_str}. Só inclua posts/reels/vídeos que comprovadamente sejam de {location_str} (perfis de cidades/portais locais, órgãos estaduais ou menção explícita a {location_str}). DESCARTE qualquer publicação de outros estados (ex.: Detran-SP, PR, BA, RJ, GO, RS, etc.) ou genérica sem vínculo com {location_str}.
 5. Retorne EXCLUSIVAMENTE um JSON válido com a estrutura:
 {{
   "mentions": [

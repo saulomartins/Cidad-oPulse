@@ -64,6 +64,61 @@ BRAZIL_STATES: dict[str, dict[str, Any]] = {
     "TO": {"name": "Tocantins", "demonyms": ["tocantinense"]},
 }
 
+# Major cities & regions per Brazilian state (unambiguous names; excludes common nouns like "serra", "vitoria", "natal", "palmas", "campos")
+MAJOR_CITIES_BY_STATE: dict[str, list[str]] = {
+    "MG": [
+        "belo horizonte", "uberlandia", "contagem", "juiz de fora", "betim", "montes claros",
+        "ribeirao das neves", "uberaba", "governador valadares", "ipatinga", "sete lagoas",
+        "divinopolis", "santa luzia", "ibirite", "pocos de caldas", "patos de minas",
+        "pouso alegre", "teofilo otoni", "barbacena", "sabara", "varginha", "conselheiro lafaiete",
+        "vespasiano", "itabira", "araguari", "passos", "uba", "coronel fabriciano", "muriae",
+        "ituiutaba", "araxa", "lavras", "itajuba", "itauna", "paracatu", "para de minas",
+        "nova lima", "caratinga", "campo belo", "alfenas", "timoteo", "manhuacu", "unai",
+        "curvelo", "joao monlevade", "tres coracoes", "vicosa", "cataguases", "ouro preto",
+        "mariana", "diamantina", "sao joao del rei", "formiga", "patrocinio", "janauba",
+        "triangulo mineiro", "sul de minas", "zona da mata", "norte de minas", "vale do aco",
+        "jequitinhonha", "alto paranaiba", "campo das vertentes",
+    ],
+    "SP": ["campinas", "guarulhos", "sao bernardo", "santo andre", "osasco", "sorocaba", "ribeirao preto", "sao jose dos campos", "bauru", "piracicaba", "jundiai"],
+    "RJ": ["niteroi", "duque de caxias", "nova iguacu", "petropolis", "volta redonda", "macae", "cabo frio"],
+    "PR": ["curitiba", "londrina", "maringa", "ponta grossa", "cascavel", "foz do iguacu"],
+    "RS": ["porto alegre", "caxias do sul", "pelotas", "canoas", "santa maria", "gravatai", "novo hamburgo"],
+    "SC": ["florianopolis", "joinville", "blumenau", "chapeco", "itajai", "balneario camboriu"],
+    "BA": ["salvador", "feira de santana", "vitoria da conquista", "camacari", "ilheus", "itabuna"],
+    "PE": ["recife", "olinda", "jaboatao", "caruaru", "petrolina"],
+    "CE": ["fortaleza", "caucaia", "juazeiro do norte", "sobral"],
+    "GO": ["goiania", "aparecida de goiania", "anapolis", "rio verde"],
+    "DF": ["brasilia", "taguatinga", "ceilandia"],
+    "ES": ["vila velha", "cariacica", "cachoeiro de itapemirim"],
+    "PA": ["belem", "ananindeua", "santarem", "maraba"],
+    "AM": ["manaus", "parintins"],
+    "MA": ["sao luis", "imperatriz"],
+    "RN": ["mossoro"],
+    "PB": ["joao pessoa", "campina grande"],
+    "AL": ["maceio", "arapiraca"],
+    "SE": ["aracaju"],
+    "PI": ["teresina", "parnaiba"],
+    "MT": ["cuiaba", "varzea grande", "rondonopolis", "sinop"],
+    "MS": ["campo grande", "dourados"],
+    "TO": ["araguaina"],
+    "RO": ["porto velho", "ji-parana"],
+    "AC": ["rio branco"],
+    "AP": ["macapa"],
+    "RR": ["boa vista"],
+}
+
+# Institutional agencies, official apps & major local press anchors per state
+STATE_INSTITUTIONAL_ANCHORS: dict[str, list[str]] = {
+    "MG": [
+        "prodemge", "cet-mg", "cetmg", "detran-mg", "detranmg", "see-mg", "seemg",
+        "seplag-mg", "seplagmg", "agencia minas", "agenciaminas", "governo de minas",
+        "estado de minas", "em.com.br", "otempo", "o tempo", "itatiaia", "hoje em dia",
+        "mg app", "mgapp", "mg cidadao", "cidadao mg", "bhtrans", "pbh", "almg",
+        "tjmg", "mpmg", "tce-mg", "tcemg", "copasa", "cemig", "ipsemg",
+        "governomg", "educacaomg", "simade", "dedmais",
+    ],
+}
+
 
 def resolve_state_info(raw_state: str) -> tuple[str, str, list[str]]:
     """Resolve UF or full state name into (UF, full_name, demonyms)."""
@@ -450,33 +505,109 @@ def build_contextual_search_queries(system, max_queries: int = 6) -> list[tuple[
     return queries[:max_queries]
 
 
+def _mentions_target_state(
+    target_uf: str,
+    target_state_name: str,
+    target_muni: str,
+    target_demonyms: list[str],
+    full_text: str,
+    norm_url: str,
+    norm_author: str = "",
+) -> bool:
+    """Return True if title, content, URL, or author/handle positively confirms the configured Brazilian state."""
+    if not target_uf:
+        return False
+    uf_low = target_uf.lower()
+    hay = f"{full_text} {norm_author}".strip()
+    compact_url_author = re.sub(r"[^a-z0-9]", "", f"{norm_url} {norm_author}")
+
+    if target_muni and (_contains_phrase(hay, target_muni) or re.sub(r"[^a-z0-9]", "", normalize_text(target_muni)) in compact_url_author):
+        return True
+    if target_state_name and _contains_phrase(hay, target_state_name):
+        return True
+    if uf_low == "mg" and _contains_phrase(hay, "minas"):
+        return True
+    if (
+        _contains_phrase(hay, uf_low)
+        or f".{uf_low}.gov.br" in norm_url
+        or f"/{uf_low}/" in norm_url
+        or re.search(rf"(?:detran|cet|see|seduc|seplag|sefaz|governo|educacao|cidadao|portal|app)[-_/.]?{uf_low}(?![a-z0-9])", hay)
+        or re.search(rf"(?:detran|cet|see|seduc|seplag|sefaz|governo|educacao|cidadao|portal){uf_low}\b", compact_url_author)
+        or f"{uf_low}app" in compact_url_author
+        or f"{uf_low}cidadao" in compact_url_author
+    ):
+        return True
+    if any(_contains_phrase(hay, d) for d in target_demonyms):
+        return True
+    for anchor in STATE_INSTITUTIONAL_ANCHORS.get(target_uf, []):
+        if _contains_phrase(hay, anchor):
+            return True
+        comp = re.sub(r"[^a-z0-9]", "", normalize_text(anchor))
+        if len(comp) >= 5 and comp in compact_url_author:
+            return True
+    for city in MAJOR_CITIES_BY_STATE.get(target_uf, []):
+        if _contains_phrase(hay, city):
+            return True
+        comp = re.sub(r"[^a-z0-9]", "", city)
+        if len(comp) >= 6 and comp in compact_url_author:
+            return True
+    return False
+
+
 def _detect_other_brazilian_state(
     raw_text: str,
     norm_text: str,
     norm_url: str,
     target_uf: str,
+    norm_author: str = "",
 ) -> str | None:
-    """If the system belongs to a specific Brazilian state, detect explicit mentions of a DIFFERENT state."""
+    """If the system belongs to a specific Brazilian state, detect explicit mentions of a DIFFERENT state
+    (full state name, demonyms, agency-UF pairs like Detran-SP / Detran-PR, state URLs, handles, or major cities)."""
     if not target_uf or target_uf not in BRAZIL_STATES:
         return None
-    raw_lower = strip_html(raw_text).lower()
+    raw_combined = strip_html(f"{raw_text} {norm_author}")
+    raw_lower = raw_combined.lower()
+    hay = f"{norm_text} {norm_author}".strip()
+    compact_url_author = re.sub(r"[^a-z0-9]", "", f"{norm_url} {norm_author}")
+
     for uf, info in BRAZIL_STATES.items():
         if uf == target_uf:
             continue
+        uf_low = uf.lower()
         if uf == "PA":
             # Avoid matching the Portuguese preposition "para" after accent stripping
             if re.search(r"(?<![a-zà-ÿ])pará(?![a-zà-ÿ])", raw_lower):
                 return info["name"]
         else:
             state_name = normalize_text(info["name"])
-            if _contains_phrase(norm_text, state_name):
+            if _contains_phrase(hay, state_name):
                 return info["name"]
         for dem in info["demonyms"]:
-            if _contains_phrase(norm_text, dem):
+            if _contains_phrase(hay, dem):
                 return info["name"]
-        # URL path segment like /rn/noticia/ or .pr.gov.br
-        if f"/{uf.lower()}/" in norm_url or f".{uf.lower()}.gov.br" in norm_url:
+        # Agency / government / portal + UF pattern (e.g. "Detran-SP", "Detran PR", "detranba", "SEDUC-CE")
+        if re.search(
+            rf"(?<![a-z0-9])(?:detran|cet|ciretran|see|seduc|sefaz|seplag|governo|gov|estado|prefeitura|portal|cidadao)[-_/\s]?{uf_low}(?![a-z0-9])",
+            hay,
+        ):
             return info["name"]
+        # Explicit uppercase/bracketed UF marker in raw text (e.g. "- SP", "/PR", "(BA)", "em SP")
+        if re.search(rf"(?:[-/(\[]\s*{uf}\s*[)\]]?(?![A-Za-z])|\b(?:em|no|na|do|da)\s+{uf}\b)", raw_combined):
+            return info["name"]
+        # URL path segment / gov domain / handle suffix like /rn/noticia/, .pr.gov.br, @detransp
+        if (
+            f"/{uf_low}/" in norm_url
+            or f".{uf_low}.gov.br" in norm_url
+            or re.search(rf"(?:detran|ciretran|governo|seduc|sefaz|portal|cidadao){uf_low}(?![a-z0-9])", compact_url_author)
+        ):
+            return info["name"]
+        # Major unambiguous cities of other states
+        for city in MAJOR_CITIES_BY_STATE.get(uf, []):
+            if _contains_phrase(hay, city):
+                return info["name"]
+            comp = re.sub(r"[^a-z0-9]", "", city)
+            if len(comp) >= 7 and comp in compact_url_author:
+                return info["name"]
     return None
 
 
@@ -486,45 +617,46 @@ def evaluate_mention_relevance(
     content: str,
     url: str = "",
     matched_keyword: str = "",
+    author: str = "",
 ) -> tuple[bool, float, str]:
     """
-    Evaluate whether a collected mention actually refers to the monitored system.
+    Evaluate whether a collected mention actually refers to the monitored system AND belongs to its
+    configured geographic jurisdiction (e.g., Minas Gerais / MG).
     Returns (is_relevant, relevance_score 0.0..1.0, reason).
     """
     profile = build_system_profile_tokens(system)
     norm_title = normalize_text(title)
     norm_content = normalize_text(content)
+    norm_author = normalize_text((author or "").replace("_", " ").replace("-", " ").replace(".", " "))
     norm_url = (url or "").lower()
     full_text = f"{norm_title} {norm_content}"
-    text_tokens = set(_tokenize_words(full_text))
+    text_tokens = set(_tokenize_words(f"{full_text} {norm_author}"))
 
     # 1. Direct product domain match in URL or text -> guaranteed relevant
     for dom in profile["product_domains"]:
         if dom in norm_url or dom in full_text:
             return True, 1.0, f"Domínio oficial do sistema encontrado ({dom})."
 
-    # 2. Check target geographic match (State / Municipality) and out-of-state conflict
+    # 2. Check target geographic match (State / Municipality / MG cities & institutions) and out-of-state conflict
     target_uf = profile.get("state_uf", "")
     target_state_name = profile.get("state_name", "")
     target_muni = profile.get("municipality", "")
     target_demonyms = profile.get("state_demonyms", [])
 
-    mentions_target_geo = False
-    if target_muni and _contains_phrase(full_text, target_muni):
-        mentions_target_geo = True
-    if target_state_name and _contains_phrase(full_text, target_state_name):
-        mentions_target_geo = True
-    if target_uf and (
-        _contains_phrase(full_text, target_uf)
-        or f".{target_uf.lower()}.gov.br" in norm_url
-        or f"/{target_uf.lower()}/" in norm_url
-    ):
-        mentions_target_geo = True
-    if any(_contains_phrase(full_text, d) for d in target_demonyms):
-        mentions_target_geo = True
+    mentions_target_geo = _mentions_target_state(
+        target_uf=target_uf,
+        target_state_name=target_state_name,
+        target_muni=target_muni,
+        target_demonyms=target_demonyms,
+        full_text=full_text,
+        norm_url=norm_url,
+        norm_author=norm_author,
+    )
 
     if target_uf and not mentions_target_geo:
-        other_state = _detect_other_brazilian_state(f"{title} {content}", full_text, norm_url, target_uf)
+        other_state = _detect_other_brazilian_state(
+            f"{title} {content}", full_text, norm_url, target_uf, norm_author=norm_author
+        )
         if other_state:
             return (
                 False,
@@ -541,9 +673,23 @@ def evaluate_mention_relevance(
     context_hits = sorted(text_tokens & context_set)
     geo_bonus = 0.08 if mentions_target_geo else 0.0
 
-    # Unambiguous multi-word phrase (e.g., "Diário Escolar Digital") in title/content
+    # Determine if the system uses a descriptive/generic service name (e.g. "Portal Cidadão – Transferência de Propriedade de Veículo")
+    # vs a unique coined brand/acronym (e.g. "DED+", "SIMADE").
+    # When a Brazilian state (e.g. MG) is configured AND the match is NOT a unique coined brand/domain,
+    # require positive confirmation of the target state so nationwide/other-state posts never leak in!
+    name_parts = profile.get("name_parts", [])
+    subject_tokens = profile.get("subject_tokens", [])
+    is_descriptive_service = len(name_parts) >= 2 and len(subject_tokens) >= 2 and not any("+" in p for p in profile["strong_phrases"])
+
+    # Unambiguous multi-word phrase (e.g., "Diário Escolar Digital", "Minha Escola MG") in title/content
     long_strong_hits = [p for p in strong_hits if len(normalize_text(p).split()) >= 2 and len(normalize_text(p)) >= 12]
     if long_strong_hits:
+        if target_uf and is_descriptive_service and not mentions_target_geo:
+            return (
+                False,
+                0.25,
+                f"Conteúdo cita '{long_strong_hits[0]}' sem comprovar vínculo com {target_state_name or target_uf}.",
+            )
         score = min(1.0, 0.85 + geo_bonus + 0.03 * len(context_hits))
         return True, round(score, 2), f"Nome oficial encontrado: {long_strong_hits[0]}."
 
@@ -554,8 +700,7 @@ def evaluate_mention_relevance(
 
     # Short/ambiguous alias (e.g., "DED Mais" or umbrella "Portal Cidadão") requires context confirmation.
     # For compound service names (e.g., "Portal Cidadão – Transferência de Propriedade de Veículo"),
-    # require at least 1 subject word hit so generic portal news about unrelated services is excluded.
-    subject_tokens = profile.get("subject_tokens", [])
+    # require BOTH at least 1 subject word hit AND target-state confirmation when state_uf is set!
     subject_hits = [t for t in subject_tokens if _token_matches_stem(t, text_tokens)]
     if short_hits and (len(context_hits) >= 2 or (mentions_target_geo and len(context_hits) >= 1)):
         non_umbrella_short = [
@@ -563,12 +708,18 @@ def evaluate_mention_relevance(
             if not all(w in STOPWORDS_PT_EN for w in normalize_text(s).split() if len(w) >= 2)
         ]
         if non_umbrella_short or not subject_tokens or len(subject_hits) >= 1:
+            if target_uf and (is_descriptive_service or not non_umbrella_short) and not mentions_target_geo:
+                return (
+                    False,
+                    0.25,
+                    f"Termo '{short_hits[0]}' sem confirmação de vínculo com {target_state_name or target_uf}.",
+                )
             score = min(0.92, 0.60 + geo_bonus + 0.05 * len(context_hits))
             return True, round(score, 2), f"Termo '{short_hits[0]}' confirmado com contexto ({', '.join(context_hits[:3])})."
 
     # 4b. Compound/descriptive system names (e.g. "Portal Cidadão – Transferência de Propriedade de Veículo"):
     #     Allow flexible natural phrasing (e.g. "transferência de veículos pelo Portal do Cidadão" or "transferência digital de veículos em MG")
-    #     as long as >= 2 distinctive subject words from the system name match + brand/context/geo confirmation!
+    #     STRICTLY requiring target-state confirmation whenever state_uf is configured!
     if len(subject_tokens) >= 2:
         brand_hit = bool(strong_hits or short_hits) or any(
             _contains_phrase(full_text, v) for v in profile.get("brand_variants", [])
@@ -576,16 +727,29 @@ def evaluate_mention_relevance(
         digital_or_portal_signal = any(
             w in text_tokens for w in ("portal", "cidadao", "digital", "online", "aplicativo", "app", "sistema", "detran", "cet", "gov", "mg")
         )
-        if len(subject_hits) >= 2 and (brand_hit or mentions_target_geo or (len(context_hits) >= 1 and digital_or_portal_signal)):
-            score = min(0.95, 0.72 + geo_bonus + 0.05 * len(subject_hits) + 0.03 * len(context_hits))
-            return (
-                True,
-                round(score, 2),
-                f"Tema principal do sistema identificado ({', '.join(subject_hits[:3])}).",
-            )
+        if len(subject_hits) >= 2:
+            if target_uf and not mentions_target_geo:
+                return (
+                    False,
+                    0.25,
+                    f"Assunto compatível ({', '.join(subject_hits[:3])}), mas sem confirmação de que pertence a {target_state_name or target_uf}.",
+                )
+            if brand_hit or mentions_target_geo or (len(context_hits) >= 1 and digital_or_portal_signal):
+                score = min(0.95, 0.72 + geo_bonus + 0.05 * len(subject_hits) + 0.03 * len(context_hits))
+                return (
+                    True,
+                    round(score, 2),
+                    f"Tema principal do sistema confirmado em {target_state_name or target_uf or 'jurisdição alvo'} ({', '.join(subject_hits[:3])}).",
+                )
 
     # Special case: explicit matched_keyword found literally + strong context (>= 3 distinct domain tokens)
     if matched_keyword and _contains_phrase(full_text, matched_keyword) and len(context_hits) >= 3:
+        if target_uf and is_descriptive_service and not mentions_target_geo:
+            return (
+                False,
+                0.25,
+                f"Palavra-chave '{matched_keyword}' sem comprovação de vínculo com {target_state_name or target_uf}.",
+            )
         score = min(0.85, 0.55 + geo_bonus + 0.04 * len(context_hits))
         return True, round(score, 2), f"Palavra-chave '{matched_keyword}' com forte aderência de contexto ({', '.join(context_hits[:4])})."
 

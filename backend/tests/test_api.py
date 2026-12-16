@@ -1345,7 +1345,8 @@ def test_compound_service_name_and_instagram_portal_discovery():
     )
     assert ok_unrelated is False
 
-    # 5. Out-of-state vehicle transfer news (São Paulo) MUST BE REJECTED
+    # 5. Out-of-state vehicle transfer news (São Paulo, Detran-PR, Curitiba, @detransp)
+    #    AND generic nationwide videos with ZERO Minas Gerais confirmation MUST BE REJECTED!
     ok_sp, _, _ = evaluate_mention_relevance(
         portal_veiculo,
         title="Transferência de propriedade de veículos pelo Portal do Cidadão em São Paulo",
@@ -1353,6 +1354,44 @@ def test_compound_service_name_and_instagram_portal_discovery():
         url="https://g1.globo.com/sp/sao-paulo/noticia/transferencia-veiculo-sp.ghtml",
     )
     assert ok_sp is False
+
+    ok_pr, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Transferência de propriedade de veículo digital pelo Detran-PR",
+        content="Saiba como fazer a transferência de veículos online em Curitiba sem ir ao posto.",
+        url="https://www.instagram.com/detranpr/p/DOutOfState1/",
+        author="@detranpr",
+    )
+    assert ok_pr is False
+
+    ok_generic_br, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Como fazer transferência de propriedade de veículo online pelo Portal do Cidadão",
+        content="Passo a passo para transferir seu carro 100% digital pelo celular.",
+        url="https://www.youtube.com/watch?v=GenericBr123",
+        author="Despachante Brasil",
+    )
+    assert ok_generic_br is False
+
+    # 5b. Local MG Instagram handle (@portal_campo_belo) confirms MG even when caption omits "MG",
+    #     AND real MG YouTube video ("Veículo não aparece no MG cidadão") PASSES cleanly!
+    ok_cb_handle, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Portal Campo Belo no Instagram",
+        content="Transferência de propriedade de veículos já pode ser feita online pelo Portal do Cidadão.",
+        url="https://www.instagram.com/portal_campo_belo/p/DCampoBelo99/",
+        author="@portal_campo_belo",
+    )
+    assert ok_cb_handle is True
+
+    ok_mg_yt, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Transferência de veículos online (Veículo não aparece no MG cidadão)",
+        content="Veja o que fazer quando a transferência de veículo não aparece no aplicativo MG Cidadão.",
+        url="https://www.youtube.com/watch?v=Cyf4TO9-jl4",
+        author="Canal Dicas MG",
+    )
+    assert ok_mg_yt is True
 
     # 6. Hashtags extracted for Apify must be clean & realistic (<= 24 chars)
     tags = extract_clean_hashtags(portal_veiculo)
@@ -1404,7 +1443,7 @@ def test_youtube_comments_parent_title_context_and_direct_url_extraction(client:
             )
         ]
 
-    async def fake_analyze(sys_name, sys_desc, items, cfg):
+    async def fake_analyze(sys_name, sys_desc, items, cfg, system_location=""):
         captured_inputs.extend(items)
         return [
             {

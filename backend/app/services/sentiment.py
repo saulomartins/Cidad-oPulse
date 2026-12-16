@@ -172,6 +172,7 @@ async def analyze_mentions_batch(
     system_description: str,
     items: list[dict[str, str]],
     runtime_config: dict[str, Any],
+    system_location: str = "",
 ) -> list[dict[str, Any]]:
     """Analyze sentiment for a batch of mentions using Gemini API or local lexicon fallback."""
     if not items:
@@ -199,14 +200,21 @@ async def analyze_mentions_batch(
             for idx, it in enumerate(chunk)
         ]
 
+        loc_rule = (
+            f'\n- JURISDIÇÃO GEOGRÁFICA OBRIGATÓRIA ({system_location}): para notícias e posts de redes sociais (content_type != "comment"), marque "is_relevant": false se a publicação pertencer a OUTRO estado diferente de {system_location} (ex.: Detran-SP, RJ, PR, BA, GO, RS) ou for genérica nacional sem relação com {system_location}.'
+            if system_location
+            else ""
+        )
+
         prompt = f"""Analise o sentimento e a RELEVÂNCIA das menções/comentários abaixo referentes ao sistema "{system_name}".
 Descrição do sistema: {system_description[:400]}
+Jurisdição: {system_location or "Brasil"}
 
 REGRA CRÍTICA DE RELEVÂNCIA (especialmente para content_type="comment"):
 - Se content_type="comment" e houver "parent_post_title" (título do vídeo no YouTube ou post no Instagram/Facebook sobre "{system_name}"):
   * Marque "is_relevant": true se o comentário reagir ao tema/problema daquela postagem — inclusive relatos práticos em primeira pessoa que não repetem o nome do sistema (ex.: "aconteceu comigo também", "estou com esse problema", "cansei disso", "não consigo preencher o formulário", "obrigado pelas dicas, resolveu", dúvidas sobre o passo a passo).
   * Marque "is_relevant": false SOMENTE se o comentário desviar para assunto totalmente alheio ao serviço/sistema (ex.: piso salarial, aumento de salário, política geral, saneamento básico, merenda, spam, golpe) OU for apenas emoji/reação sem conteúdo.
-- Para notícias/posts (content_type != "comment"): marque "is_relevant": true se falar diretamente do sistema "{system_name}" ou do serviço específico que ele presta, e false se for sobre outro sistema diferente ou outro estado.
+- Para notícias/posts (content_type != "comment"): marque "is_relevant": true se falar diretamente do sistema "{system_name}" ou do serviço específico que ele presta, e false se for sobre outro sistema diferente ou outro estado.{loc_rule}
 
 CALIBRAÇÃO OBRIGATÓRIA DE SENTIMENTO (seja rigoroso e coerente):
 - "positivo" (score +0.35 a +1.0): elogios explícitos de usuários, premiações/reconhecimento, resultados positivos concretos ou cobertura destacando melhorias reais de agilidade/qualidade.

@@ -217,7 +217,7 @@ class ApifySocialConnector(BaseConnector):
         pub_dt = _parse_iso_dt(post.get("timestamp"))
 
         post_is_rel, _, _ = evaluate_mention_relevance(
-            system, title=caption[:160], content=caption, url=post_url, matched_keyword=matched_label
+            system, title=caption[:160], content=caption, url=post_url, matched_keyword=matched_label, author=owner
         )
         if post_is_rel and (caption or post_url):
             out.append(
@@ -247,7 +247,7 @@ class ApifySocialConnector(BaseConnector):
             cuser = str(c.get("ownerUsername") or "usuario_ig")
             if not post_is_rel:
                 c_rel, _, _ = evaluate_mention_relevance(
-                    system, title=ctext[:140], content=f"{ctext} {owner}", url=post_url
+                    system, title=ctext[:140], content=f"{ctext} {owner}", url=post_url, author=owner
                 )
                 if not c_rel:
                     continue
@@ -351,7 +351,7 @@ class ApifySocialConnector(BaseConnector):
             ig_discovery_queries: list[str] = []
             if len(name_parts) >= 2 and len(subj_words) >= 2:
                 subj_pair = f"{subj_words[0]} {subj_words[-1]}"
-                ig_discovery_queries.append(f'site:instagram.com "{name_parts[0]}" {subj_pair}')
+                ig_discovery_queries.append(f'site:instagram.com "{name_parts[0]}" {subj_pair}{geo_bit}')
                 ig_discovery_queries.append(f"site:instagram.com {' '.join(subj_words[:3])}{geo_bit}")
             else:
                 base_name = (name_parts[0] if name_parts else system.name).strip()
@@ -434,7 +434,7 @@ class ApifySocialConnector(BaseConnector):
                             post_url = str(post.get("url") or post.get("topLevelUrl") or "")
                             page_name = str(post.get("pageName") or "Facebook")
                             is_rel, _, _ = evaluate_mention_relevance(
-                                system, title=text[:160], content=text, url=post_url
+                                system, title=text[:160], content=text, url=post_url, author=page_name
                             )
                             if not is_rel:
                                 continue

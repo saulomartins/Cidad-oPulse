@@ -89,6 +89,7 @@ async def ingest_collected_mentions(
                 content=item.content,
                 url=item.url,
                 matched_keyword=item.matched_keyword,
+                author=item.author,
             )
             if not is_rel:
                 filtered_out += 1
@@ -135,8 +136,10 @@ async def ingest_collected_mentions(
         }
         for m in unique_new
     ]
+    loc_parts = [p for p in [getattr(system, "municipality", ""), getattr(system, "state_uf", ""), getattr(system, "country", "")] if p]
+    system_location = " / ".join(loc_parts)
     analyzed = await analyze_mentions_batch(
-        system.name, system.description, analysis_inputs, runtime_config
+        system.name, system.description, analysis_inputs, runtime_config, system_location=system_location
     )
 
     new_saved = 0
@@ -239,7 +242,12 @@ async def _harvest_comments_for_discovered_posts(
             if m.url in yt_candidates or m.url in phase1_comment_parents:
                 continue
             is_rel, _, _ = evaluate_mention_relevance(
-                system, title=m.title, content=m.content, url=m.url, matched_keyword=m.matched_keyword
+                system,
+                title=m.title,
+                content=m.content,
+                url=m.url,
+                matched_keyword=m.matched_keyword,
+                author=m.author,
             )
             if is_rel:
                 yt_candidates.append(m.url)

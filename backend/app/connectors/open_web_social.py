@@ -466,20 +466,20 @@ class OpenWebSocialConnector(BaseConnector):
             video_query = f"{brand_label} {subj_words}{geo_suffix}".strip()
 
             queries: list[tuple[str, str, str]] = [
-                # Clean, simple Instagram queries (no heavy boolean parens; captures local portals like @portal_campo_belo!)
-                (f"site:instagram.com {clean_natural}", f"{primary_label} (Instagram)", "instagram"),
-                (f"site:instagram.com {alt_natural}", f"{primary_label} (Instagram)", "instagram"),
+                # Clean, simple Instagram queries anchored to the configured state/MG (captures local MG portals like @portal_campo_belo!)
+                (f"site:instagram.com {clean_natural}{geo_suffix}", f"{primary_label} (Instagram)", "instagram"),
+                (f"site:instagram.com {alt_natural}{geo_suffix}", f"{primary_label} (Instagram)", "instagram"),
                 (f"site:instagram.com {subj_words}{geo_suffix}", f"{subj_words} (Instagram)", "instagram"),
                 (f"site:instagram.com/p/ {subj_pair}{geo_suffix}", f"{subj_pair} (Instagram Posts)", "instagram"),
                 (f"site:instagram.com/reel/ {subj_pair}{geo_suffix}", f"{subj_pair} (Instagram Reels)", "instagram"),
                 # Facebook, YouTube & Regional News / Web
-                (f"site:facebook.com {clean_natural}", f"{primary_label} (Facebook)", "facebook"),
+                (f"site:facebook.com {clean_natural}{geo_suffix}", f"{primary_label} (Facebook)", "facebook"),
                 (f"site:facebook.com {subj_words}{geo_suffix}", f"{subj_words} (Facebook)", "facebook"),
                 (f"site:youtube.com {clean_natural}{geo_suffix}", f"{primary_label} (YouTube)", "youtube"),
                 (f"{clean_natural}{geo_suffix}", f"{primary_label} (Matérias & Web)", "web"),
                 (f"{alt_natural}{geo_suffix}", f"{primary_label} (Matérias & Web)", "web"),
                 (f"{subj_words}{geo_suffix} (portal OR digital OR online OR detran OR cet)", f"{subj_words} (Notícias/Web)", "web"),
-                (f"site:reclameaqui.com.br {clean_natural}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
+                (f"site:reclameaqui.com.br {clean_natural}{geo_suffix}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
                 (f"(site:x.com OR site:linkedin.com OR site:tiktok.com) {subj_words}{geo_suffix}", f"{primary_label} (X/LinkedIn/TikTok)", "web"),
             ]
         else:
