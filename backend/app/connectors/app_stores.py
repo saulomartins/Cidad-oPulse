@@ -20,11 +20,18 @@ logger = logging.getLogger(__name__)
 
 
 def _extract_store_ids_from_urls(system) -> tuple[list[str], list[str]]:
-    """Extract explicit Google Play package IDs and Apple App Store numeric IDs from system.urls_json."""
+    """Extract explicit Google Play package IDs and Apple App Store numeric IDs from dedicated fields and urls_json."""
+    urls: list[str] = []
+    gp_url = (getattr(system, "google_play_url", "") or "").strip()
+    ap_url = (getattr(system, "apple_store_url", "") or "").strip()
+    if gp_url:
+        urls.append(gp_url)
+    if ap_url:
+        urls.append(ap_url)
     try:
-        urls = json.loads(system.urls_json or "[]")
+        urls.extend(str(u) for u in json.loads(system.urls_json or "[]") if str(u).strip())
     except json.JSONDecodeError:
-        urls = []
+        pass
 
     play_ids: list[str] = []
     apple_ids: list[str] = []
@@ -282,7 +289,7 @@ class AppStoreReviewsConnector(BaseConnector):
             tasks = []
             for aid in apple_ids[:2]:
                 tasks.append(
-                    _fetch_apple_reviews(client, aid, system.name, system, max_reviews=max(15, max_results // 2))
+                    _fetch_apple_reviews(client, aid, system.name, system, max_reviews=max(30, min(50, max_results)))
                 )
             if play_ids:
                 tasks.append(
@@ -290,7 +297,7 @@ class AppStoreReviewsConnector(BaseConnector):
                         _fetch_google_play_reviews_sync,
                         system,
                         play_ids,
-                        max(20, max_results),
+                        max(40, min(60, max_results + 15)),
                     )
                 )
             results = await asyncio.gather(*tasks, return_exceptions=True)

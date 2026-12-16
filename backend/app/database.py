@@ -62,6 +62,14 @@ def _run_cross_db_migrations():
                 conn.execute(
                     text("ALTER TABLE monitored_systems ADD COLUMN access_scope VARCHAR(30) NOT NULL DEFAULT 'externo'")
                 )
+            if "google_play_url" not in sys_cols:
+                conn.execute(
+                    text("ALTER TABLE monitored_systems ADD COLUMN google_play_url TEXT NOT NULL DEFAULT ''")
+                )
+            if "apple_store_url" not in sys_cols:
+                conn.execute(
+                    text("ALTER TABLE monitored_systems ADD COLUMN apple_store_url TEXT NOT NULL DEFAULT ''")
+                )
 
         if inspector.has_table("citizen_reviews"):
             cols = {c["name"] for c in inspector.get_columns("citizen_reviews")}

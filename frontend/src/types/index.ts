@@ -13,6 +13,8 @@ export interface MonitoredSystem {
   urls: string[];
   keywords: string[];
   social_profiles: string[];
+  google_play_url?: string;
+  apple_store_url?: string;
   stage: SystemStage;
   access_scope: SystemAccessScope;
   uses_ai: AiUsage;
@@ -42,6 +44,8 @@ export interface SystemPayload {
   urls: string[];
   keywords: string[];
   social_profiles: string[];
+  google_play_url?: string;
+  apple_store_url?: string;
   stage: SystemStage;
   access_scope: SystemAccessScope;
   uses_ai: AiUsage;
@@ -337,6 +341,8 @@ export interface ProjectStarRating {
   store_count?: number;
   star_distribution: StarBucket[];
   rating_reason: string;
+  positive_summary?: string;
+  negative_summary?: string;
   positive_drivers: string[];
   negative_drivers: string[];
   analyzed_by: string;

@@ -37,6 +37,7 @@ interface Props {
   refreshing?: boolean;
   onRefresh?: (systemId: number) => void;
   onSelectProject?: (systemId: number) => void;
+  onFilterSentiment?: (systemId: number, sentiment: "positivo" | "negativo") => void;
 }
 
 export function StarRatingCard({
@@ -45,6 +46,7 @@ export function StarRatingCard({
   refreshing = false,
   onRefresh,
   onSelectProject,
+  onFilterSentiment,
 }: Props) {
   const badgeTone =
     rating.total_mentions === 0
@@ -218,14 +220,29 @@ export function StarRatingCard({
         {rating.rating_reason}
       </div>
 
-      {/* Positive vs Negative Drivers */}
-      {!compact && (rating.positive_drivers.length > 0 || rating.negative_drivers.length > 0) && (
+      {/* Positive vs Negative Drivers ("Por que temos notícias/comentários positivos e negativos?") */}
+      {!compact && rating.total_mentions > 0 && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {rating.positive_drivers.length > 0 && (
-            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 text-xs">
-              <div className="mb-1.5 flex items-center gap-1.5 font-bold text-emerald-900">
-                <ThumbsUp className="h-3.5 w-3.5 text-emerald-600" /> O que elevou as estrelas
+          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 text-xs">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-bold text-emerald-900">
+                <ThumbsUp className="h-3.5 w-3.5 text-emerald-600" />
+                Por que temos Positivas ({rating.positive_count})
               </div>
+              {onFilterSentiment && rating.positive_count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onFilterSentiment(rating.system_id, "positivo")}
+                  className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700 shadow-sm hover:bg-emerald-100"
+                >
+                  Ver positivas →
+                </button>
+              )}
+            </div>
+            {rating.positive_summary && (
+              <p className="mb-1.5 leading-relaxed text-emerald-950/90">{rating.positive_summary}</p>
+            )}
+            {rating.positive_drivers.length > 0 ? (
               <ul className="space-y-1 text-emerald-950">
                 {rating.positive_drivers.map((d, i) => (
                   <li key={i} className="flex items-start gap-1.5">
@@ -234,14 +251,33 @@ export function StarRatingCard({
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
+            ) : (
+              !rating.positive_summary && (
+                <p className="text-[11px] text-emerald-800/70">Sem registros positivos neste recorte.</p>
+              )
+            )}
+          </div>
 
-          {rating.negative_drivers.length > 0 && (
-            <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 p-3 text-xs">
-              <div className="mb-1.5 flex items-center gap-1.5 font-bold text-rose-900">
-                <ThumbsDown className="h-3.5 w-3.5 text-rose-600" /> O que puxou a nota para baixo
+          <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 p-3 text-xs">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-bold text-rose-900">
+                <ThumbsDown className="h-3.5 w-3.5 text-rose-600" />
+                Por que temos Negativas ({rating.negative_count})
               </div>
+              {onFilterSentiment && rating.negative_count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onFilterSentiment(rating.system_id, "negativo")}
+                  className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-rose-700 shadow-sm hover:bg-rose-100"
+                >
+                  Ver negativas →
+                </button>
+              )}
+            </div>
+            {rating.negative_summary && (
+              <p className="mb-1.5 leading-relaxed text-rose-950/90">{rating.negative_summary}</p>
+            )}
+            {rating.negative_drivers.length > 0 ? (
               <ul className="space-y-1 text-rose-950">
                 {rating.negative_drivers.map((d, i) => (
                   <li key={i} className="flex items-start gap-1.5">
@@ -250,8 +286,12 @@ export function StarRatingCard({
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
+            ) : (
+              !rating.negative_summary && (
+                <p className="text-[11px] text-rose-800/70">Nenhuma crítica negativa registrada neste recorte.</p>
+              )
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -69,17 +69,21 @@ def _build_deterministic_explanation(
     comments_stars: float | None = None,
     store_stars: float | None = None,
     source_scope: str = "external",
-) -> tuple[str, list[str], list[str]]:
+) -> tuple[str, str, str, list[str], list[str]]:
     total = len(mentions)
     if total == 0:
         if source_scope == "store":
             return (
                 f"Ainda não há avaliações enviadas na Loja Pública (/avaliar) para {system_name}. Compartilhe o link da loja com usuários para gerar a nota direta do produto.",
+                "",
+                "",
                 [],
                 [],
             )
         return (
             f"Ainda não há notícias, publicações ou comentários externos coletados para {system_name}. Execute uma varredura de sentimento para gerar a nota orgânica das redes sociais e imprensa.",
+            "",
+            "",
             [],
             [],
         )
@@ -98,7 +102,7 @@ def _build_deterministic_explanation(
         ]
     else:
         parts = [
-            f"Nas redes sociais, imprensa e lojas de apps, {system_name} recebeu {stars:.1f} de 5 estrelas com base em {total} registro(s) analisado(s) "
+            f"Nas redes sociais, imprensa e canais públicos, {system_name} recebeu {stars:.1f} de 5 estrelas com base em {total} registro(s) analisado(s) "
             f"({pos_pct}% positivos, {round(len(neu) / total * 100)}% neutros e {neg_pct}% negativos)."
         ]
         breakdown_bits: list[str] = []
@@ -117,15 +121,26 @@ def _build_deterministic_explanation(
     for m in sorted(pos, key=lambda x: x.sentiment_score, reverse=True)[:3]:
         txt = (m.sentiment_reason or m.summary or m.title).strip()
         if txt and txt not in pos_drivers:
-            pos_drivers.append(txt[:160])
+            pos_drivers.append(txt[:180])
 
     neg_drivers: list[str] = []
     for m in sorted(neg, key=lambda x: x.sentiment_score)[:3]:
         txt = (m.sentiment_reason or m.summary or m.title).strip()
         if txt and txt not in neg_drivers:
-            neg_drivers.append(txt[:160])
+            neg_drivers.append(txt[:180])
 
-    return " ".join(parts), pos_drivers, neg_drivers
+    positive_summary = (
+        f"{len(pos)} registro(s) positivo(s) ({pos_pct}% do total), destacando avanços, utilidade ou elogios ao {system_name}."
+        if pos
+        else f"Ainda não há notícias ou comentários positivos registrados para {system_name} neste recorte."
+    )
+    negative_summary = (
+        f"{len(neg)} registro(s) negativo(s) ({neg_pct}% do total), concentrando relatos de dificuldades, erros ou críticas ao {system_name}."
+        if neg
+        else f"Nenhum registro negativo identificado para {system_name} neste recorte."
+    )
+
+    return " ".join(parts), positive_summary, negative_summary, pos_drivers, neg_drivers
 
 
 async def _rate_single_system(
@@ -199,7 +214,7 @@ async def _rate_single_system(
 
     # Default deterministic explanation
     stars = math_stars
-    rating_reason, pos_drivers, neg_drivers = _build_deterministic_explanation(
+    rating_reason, positive_summary, negative_summary, pos_drivers, neg_drivers = _build_deterministic_explanation(
         system.name,
         stars,
         mentions,
@@ -271,6 +286,8 @@ Retorne EXCLUSIVAMENTE um JSON válido:
   "stars": {math_stars:.1f},
   "rating_label": "Muito Bom",
   "rating_reason": "Explicação clara de 2 a 3 frases dizendo exatamente por que o projeto recebeu essa nota.",
+  "positive_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem notícias/comentários positivos (ou diga que não há positivos ainda).",
+  "negative_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem notícias/comentários negativos (ou diga que não há negativos registrados).",
   "positive_drivers": ["Ponto positivo concreto 1", "Ponto positivo concreto 2"],
   "negative_drivers": ["Ponto negativo/crítica real 1"]
 }}
@@ -297,6 +314,10 @@ Retorne EXCLUSIVAMENTE um JSON válido:
                 except (TypeError, ValueError):
                     stars = math_stars
             rating_reason = str(parsed.get("rating_reason") or rating_reason).strip()[:700]
+            if parsed.get("positive_summary"):
+                positive_summary = str(parsed.get("positive_summary")).strip()[:360]
+            if parsed.get("negative_summary"):
+                negative_summary = str(parsed.get("negative_summary")).strip()[:360]
             raw_pos = parsed.get("positive_drivers")
             raw_neg = parsed.get("negative_drivers")
             if isinstance(raw_pos, list):
@@ -329,6 +350,8 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         "store_count": len(store_star_vals),
         "star_distribution": distribution,
         "rating_reason": rating_reason,
+        "positive_summary": positive_summary,
+        "negative_summary": negative_summary,
         "positive_drivers": pos_drivers,
         "negative_drivers": neg_drivers,
         "analyzed_by": analyzed_by,

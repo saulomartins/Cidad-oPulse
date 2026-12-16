@@ -978,11 +978,13 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
     assert len(parsed_comments) == 1
     assert parsed_comments[0]["author"] == "@mae_bh"
 
-    # 4. Star ratings return news / posts / comments split + /api/sentiment/reanalyze works cleanly
+    # 4. Star ratings return news / posts / comments split + positive/negative 'why' summaries + /reanalyze works
     ratings = client.get("/api/sentiment/star-ratings?use_ai=false").json()
     assert len(ratings) >= 1
     assert "posts_count" in ratings[0]
     assert "comments_count" in ratings[0]
+    assert "positive_summary" in ratings[0]
+    assert "negative_summary" in ratings[0]
 
     re_resp = client.post("/api/sentiment/reanalyze?only_missing_reason=true")
     assert re_resp.status_code == 200
@@ -1051,7 +1053,16 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
     )
     assert ok_sibling_news is False
 
-    # 5d. Meanwhile, Minha Escola MG WITH its registered Play Store URL MUST pass cleanly!
+    # 5d. Meanwhile, Minha Escola MG WITH its dedicated google_play_url field MUST pass cleanly!
+    minha_escola_dedicated = MonitoredSystem(
+        id=103,
+        name="Minha Escola MG",
+        description="Aplicativo oficial da SEE-MG.",
+        state_uf="MG",
+        urls_json="[]",
+        google_play_url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola",
+        apple_store_url="https://apps.apple.com/br/app/minha-escola-mg/id1481234567",
+    )
     ok_right_store, _ = evaluate_mention_quality(
         source_connector="app_stores",
         platform="app_store",
@@ -1059,7 +1070,7 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
         title="Avaliação 5★ na Google Play — Minha Escola MG",
         content="[Nota Google Play: 5/5★] Aplicativo ótimo para ver notas da escola.",
         url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola&hl=pt_BR",
-        system=minha_escola,
+        system=minha_escola_dedicated,
         other_systems=[simade],
     )
     assert ok_right_store is True

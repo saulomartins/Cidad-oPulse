@@ -566,13 +566,20 @@ def is_app_store_url(url: str) -> bool:
 
 
 def system_explicitly_owns_app_store_url(system, url: str) -> tuple[bool, str]:
-    """Return True ONLY if system.urls_json explicitly lists this exact Google Play package ID or Apple App ID."""
+    """Return True ONLY if system registers this exact Google Play package ID or Apple App ID."""
     if system is None:
         return False, "Sistema não informado."
+    raw_urls: list[str] = []
+    gp_field = (getattr(system, "google_play_url", "") or "").strip()
+    ap_field = (getattr(system, "apple_store_url", "") or "").strip()
+    if gp_field:
+        raw_urls.append(gp_field)
+    if ap_field:
+        raw_urls.append(ap_field)
     try:
-        raw_urls = json.loads(system.urls_json or "[]")
+        raw_urls.extend(str(u) for u in json.loads(system.urls_json or "[]") if str(u).strip())
     except json.JSONDecodeError:
-        raw_urls = []
+        pass
 
     low_url = (url or "").strip().lower()
     has_any_store_url = False
@@ -598,7 +605,7 @@ def system_explicitly_owns_app_store_url(system, url: str) -> tuple[bool, str]:
     if not has_any_store_url:
         return (
             False,
-            f"O sistema '{system.name}' não possui link de aplicativo na Google Play ou Apple App Store cadastrado em suas URLs oficiais.",
+            f"O sistema '{system.name}' não possui link da Google Play ou Apple App Store cadastrado.",
         )
     return (
         False,

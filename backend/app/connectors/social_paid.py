@@ -225,7 +225,7 @@ class ApifySocialConnector(BaseConnector):
 
         # Inspect comments: if post is about system -> keep ALL relevant comments;
         # otherwise STILL keep any comment that explicitly mentions the system!
-        for c in (post.get("latestComments") or [])[:35]:
+        for c in (post.get("latestComments") or [])[:50]:
             ctext = str(c.get("text") or "").strip()
             if not ctext:
                 continue
@@ -336,10 +336,10 @@ class ApifySocialConnector(BaseConnector):
                 for m in mentions
                 if m.platform == "instagram" and m.content_type == "comment" and m.parent_post_url
             }
-            for post_url in list(dict.fromkeys(ig_posts_needing_comments))[:5]:
+            for post_url in list(dict.fromkeys(ig_posts_needing_comments))[:8]:
                 if post_url not in posts_with_comments:
                     extra_comments = await self.collect_comments_from_post_url(
-                        post_url, system, runtime_config, max_comments=35
+                        post_url, system, runtime_config, max_comments=50
                     )
                     mentions.extend(extra_comments)
 

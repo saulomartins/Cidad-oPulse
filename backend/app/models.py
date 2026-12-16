@@ -34,6 +34,8 @@ class MonitoredSystem(Base):
     urls_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     social_profiles_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    google_play_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    apple_store_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
     # Perfil para Radar Mundial de Prêmios e Concursos
     stage: Mapped[str] = mapped_column(String(40), nullable=False, default="iniciativa")

@@ -221,24 +221,47 @@ async def fetch_youtube_public_comments(
             if not token:
                 return []
 
-            next_resp = await client.post(
-                f"https://www.youtube.com/youtubei/v1/next?key={api_key}",
-                json={
-                    "context": {
-                        "client": {
-                            "clientName": "WEB",
-                            "clientVersion": client_ver,
-                            "hl": "pt",
-                            "gl": "BR",
-                        }
-                    },
-                    "continuation": token,
-                },
-            )
-            if next_resp.status_code != 200:
-                return []
             raw_comments: list[dict[str, str]] = []
-            _collect_comment_payloads(next_resp.json(), raw_comments)
+            cur_token: str | None = token
+            for _page in range(2):
+                if not cur_token or len(raw_comments) >= max_comments * 2:
+                    break
+                next_resp = await client.post(
+                    f"https://www.youtube.com/youtubei/v1/next?key={api_key}",
+                    json={
+                        "context": {
+                            "client": {
+                                "clientName": "WEB",
+                                "clientVersion": client_ver,
+                                "hl": "pt",
+                                "gl": "BR",
+                            }
+                        },
+                        "continuation": cur_token,
+                    },
+                )
+                if next_resp.status_code != 200:
+                    break
+                page_json = next_resp.json()
+                _collect_comment_payloads(page_json, raw_comments)
+                # Look for next-page continuation token inside response
+                next_tok = None
+                for ep in (page_json.get("onResponseReceivedEndpoints") or []):
+                    items = (
+                        ep.get("reloadContinuationItemsCommand", {}).get("continuationItems")
+                        or ep.get("appendContinuationItemsAction", {}).get("continuationItems")
+                        or []
+                    )
+                    for it in items:
+                        tok_cand = (
+                            it.get("continuationItemRenderer", {})
+                            .get("continuationEndpoint", {})
+                            .get("continuationCommand", {})
+                            .get("token")
+                        )
+                        if tok_cand:
+                            next_tok = str(tok_cand)
+                cur_token = next_tok if next_tok and next_tok != cur_token else None
 
             seen_texts: set[str] = set()
             for c in raw_comments:
@@ -439,8 +462,8 @@ class OpenWebSocialConnector(BaseConnector):
 
         timelimit = _timelimit_from_days(lookback_days) if lookback_days <= 31 else None
         yt_rows, ddgs_rows = await asyncio.gather(
-            _search_youtube_public(video_query, max_items=12),
-            asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 8),
+            _search_youtube_public(video_query, max_items=15),
+            asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 10),
         )
         seen_all: set[str] = set()
         raw_rows: list[dict[str, Any]] = []

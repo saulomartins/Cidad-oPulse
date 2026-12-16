@@ -203,7 +203,12 @@ Descrição do sistema: {system_description[:400]}
 
 REGRA CRÍTICA DE RELEVÂNCIA (especialmente para content_type="comment"):
 - Marque "is_relevant": true SOMENTE se o texto falar diretamente do sistema "{system_name}", de suas funcionalidades, uso, usabilidade, desempenho, erros, tecnologia/IA ou impacto direto no trabalho/atendimento.
-- Marque "is_relevant": false se o comentário aproveitar a postagem para reclamar de OUTROS assuntos sem ligação com o software (ex.: piso salarial, aumento de salário, pagamento/Fundeb sem citar o sistema, concurso, designação, saneamento básico, merenda, política geral) OU for apenas emoji/reação vaga sem relação clara com o sistema.
+- Marque "is_relevant": false se o comentário/notícia for sobre OUTRO sistema diferente (mesmo do mesmo órgão) ou aproveitar a postagem para reclamar de OUTROS assuntos sem ligação com o software (ex.: piso salarial, aumento de salário, pagamento/Fundeb sem citar o sistema, concurso, designação, saneamento básico, merenda, política geral) OU for apenas emoji/reação vaga.
+
+CALIBRAÇÃO OBRIGATÓRIA DE SENTIMENTO (seja rigoroso e coerente):
+- "positivo" (score +0.35 a +1.0): elogios explícitos de usuários, premiações/reconhecimento, resultados positivos concretos ou cobertura destacando melhorias reais de agilidade/qualidade.
+- "neutro" (score -0.20 a +0.20): notícias/comunicados meramente informativos (prazos, calendário, tutorial neutro, guia passo a passo sem elogio nem crítica) ou dúvidas operacionais sem reclamação. NÃO marque comunicado meramente informativo como positivo!
+- "negativo" (score -1.0 a -0.35): reclamações de usuários, relatos de erro, travamento, lentidão, instabilidade, dificuldade de acesso/login, frustração ou críticas da imprensa/comunidade.
 
 MENÇÕES:
 {json.dumps(serialized, ensure_ascii=False)}

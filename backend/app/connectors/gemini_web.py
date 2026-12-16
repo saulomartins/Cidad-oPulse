@@ -56,12 +56,16 @@ class GeminiWebSearchConnector(BaseConnector):
         location_parts = [p for p in [getattr(system, "municipality", ""), getattr(system, "state_uf", ""), system.country] if p]
         location_str = " / ".join(location_parts) or system.country
 
-        has_store_url = any(
+        gp_url = (getattr(system, "google_play_url", "") or "").strip()
+        ap_url = (getattr(system, "apple_store_url", "") or "").strip()
+        store_urls = [u for u in [gp_url, ap_url] if u]
+        has_store_url = bool(store_urls) or any(
             any(dom in str(u).lower() for dom in ("play.google.com", "apps.apple.com", "itunes.apple.com"))
             for u in urls
         )
+        all_urls_display = list(dict.fromkeys(urls + store_urls))
         store_instruction = (
-            "Inclua avaliações da Google Play / Apple App Store APENAS da URL oficial do app listada acima."
+            f"Inclua avaliações da Google Play / Apple App Store APENAS das URLs oficiais cadastradas ({', '.join(store_urls or urls)})."
             if has_store_url
             else f'ATENÇÃO: "{system.name}" NÃO possui aplicativo cadastrado na Google Play ou Apple App Store. NUNCA retorne links ou páginas de play.google.com ou apps.apple.com (mesmo que outro app do mesmo órgão cite "{system.name}" na descrição!).'
         )
@@ -74,15 +78,16 @@ SISTEMA MONITORADO:
 - Descrição: {system.description}
 - Esfera / Organização: {system.organization_type}
 - Localização / Jurisdição: {location_str}
-- URLs oficiais: {", ".join(urls) if urls else "Não informadas"}
+- URLs oficiais: {", ".join(all_urls_display) if all_urls_display else "Não informadas"}
 - Palavras-chave / aliases: {", ".join(terms)}
 
 INSTRUÇÕES IMPORTANTES:
-1. Busque menções reais e recentes (elogios, reclamações, notícias, avaliações de usuários, discussões em redes sociais ou fóruns) cujo ASSUNTO PRINCIPAL seja ESTRITAMENTE "{system.name}" ({system.citizen_area}, {system.organization_type}).
-2. {store_instruction}
-3. DESCARTE completamente matérias ou páginas cujo foco seja OUTRO sistema/aplicativo do mesmo órgão (ex.: não atribua páginas do Minha Escola MG, Conexão Escola ou outros apps ao {system.name} só porque o texto menciona integração) ou outro estado/país.
-4. NUNCA invente URLs ou menções fictícias. Retorne apenas resultados reais encontrados na busca com links diretos reais.
-4. Retorne EXCLUSIVAMENTE um JSON válido com a estrutura:
+1. Busque menções reais e recentes (elogios, reclamações, notícias positivas, críticas, problemas técnicos, discussões em redes sociais ou fóruns) cujo ASSUNTO PRINCIPAL seja ESTRITAMENTE "{system.name}" ({system.citizen_area}, {system.organization_type}).
+2. Busque de forma EQUILIBRADA: traga tanto notícias/publicações positivas quanto reclamações, críticas, relatos de erros/lentidão e discussões de usuários reais (não apenas comunicados oficiais!).
+3. {store_instruction}
+4. DESCARTE completamente matérias ou páginas cujo foco seja OUTRO sistema/aplicativo do mesmo órgão (ex.: não atribua páginas do Minha Escola MG, Conexão Escola ou outros apps ao {system.name} só porque o texto menciona integração) ou outro estado/país.
+5. NUNCA invente URLs ou menções fictícias. Retorne apenas resultados reais encontrados na busca com links diretos reais.
+6. Retorne EXCLUSIVAMENTE um JSON válido com a estrutura:
 {{
   "mentions": [
     {{
@@ -96,7 +101,7 @@ INSTRUÇÕES IMPORTANTES:
     }}
   ]
 }}
-Retorne até {min(max_results, 22)} menções mais relevantes e diversas (priorize misturar notícias, avaliações de usuários/Reclame Aqui/lojas de apps e publicações/discussões em redes sociais).
+Retorne até {min(max_results, 25)} menções mais relevantes e diversas (misturando notícias, discussões/reclamações reais e publicações em redes sociais).
 """
 
         output_text, grounding_urls, error = await asyncio.to_thread(

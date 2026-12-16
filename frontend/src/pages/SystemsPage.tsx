@@ -12,6 +12,7 @@ import {
   Loader2,
   MapPin,
   Plus,
+  Smartphone,
   Store,
   Tag,
   Trash2,
@@ -277,6 +278,38 @@ export function SystemsPage({
                     <strong>Uso de IA:</strong> {sys.ai_details}
                   </p>
                 )}
+
+                {/* App Store monitoring status */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-500">
+                    <Smartphone className="h-3.5 w-3.5" /> Lojas de Apps:
+                  </span>
+                  {sys.google_play_url ? (
+                    <a
+                      href={sys.google_play_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                    >
+                      Google Play ativa <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  ) : null}
+                  {sys.apple_store_url ? (
+                    <a
+                      href={sys.apple_store_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-0.5 font-semibold text-white hover:bg-slate-800"
+                    >
+                      Apple App Store ativa <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  ) : null}
+                  {!sys.google_play_url && !sys.apple_store_url && (
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-500">
+                      Somente Web (não monitora Google Play / App Store)
+                    </span>
+                  )}
+                </div>
 
                 {/* URLs */}
                 {sys.urls.length > 0 && (

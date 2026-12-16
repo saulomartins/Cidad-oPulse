@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Building2, X, Globe, MapPin, ShieldCheck, Sparkles, Tag } from "lucide-react";
+import { Building2, Smartphone, X, Globe, MapPin, ShieldCheck, Sparkles, Tag } from "lucide-react";
 import type { AiUsage, MonitoredSystem, SystemAccessScope, SystemPayload, SystemStage } from "../types";
 
 interface Props {
@@ -68,6 +68,8 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
   const [urlsText, setUrlsText] = useState((initial?.urls ?? []).join("\n"));
   const [keywordsText, setKeywordsText] = useState((initial?.keywords ?? []).join(", "));
   const [socialProfilesText, setSocialProfilesText] = useState((initial?.social_profiles ?? []).join(", "));
+  const [googlePlayUrl, setGooglePlayUrl] = useState(initial?.google_play_url ?? "");
+  const [appleStoreUrl, setAppleStoreUrl] = useState(initial?.apple_store_url ?? "");
   const [stage, setStage] = useState<SystemStage>(initial?.stage ?? "iniciativa");
   const [accessScope, setAccessScope] = useState<SystemAccessScope>(initial?.access_scope ?? "externo");
   const [usesAi, setUsesAi] = useState<AiUsage>(initial?.uses_ai ?? "sem_ia");
@@ -110,6 +112,8 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
         urls,
         keywords,
         social_profiles,
+        google_play_url: googlePlayUrl.trim(),
+        apple_store_url: appleStoreUrl.trim(),
         stage,
         access_scope: accessScope,
         uses_ai: usesAi,
@@ -285,6 +289,43 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
                   Informe apenas perfis com <code>@usuario</code> ou links completos do Instagram/Facebook (ex.:{" "}
                   <code>https://www.facebook.com/secretariadeeducacaomg/</code>).
                 </p>
+              </div>
+
+              {/* Dedicated Mobile App Store Links (strictly opt-in per project!) */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 md:col-span-2">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                  <Smartphone className="h-4 w-4 text-emerald-700" />
+                  Lojas de Aplicativos (Opcional — preencha SOMENTE se este sistema tiver App próprio)
+                </div>
+                <p className="mb-3 text-[11px] text-emerald-900/80">
+                  Se preenchido, o CidadãoPulse coleta e analisa automaticamente os comentários e estrelas reais das lojas. Se ficar em branco (sistemas apenas web como o SIMADE), <strong>nenhuma loja de apps será monitorada</strong> para este sistema.
+                </p>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Link na Google Play Store (Android)
+                    </label>
+                    <input
+                      type="url"
+                      value={googlePlayUrl}
+                      onChange={(e) => setGooglePlayUrl(e.target.value)}
+                      placeholder="https://play.google.com/store/apps/details?id=..."
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Link na Apple App Store (iOS)
+                    </label>
+                    <input
+                      type="url"
+                      value={appleStoreUrl}
+                      onChange={(e) => setAppleStoreUrl(e.target.value)}
+                      placeholder="https://apps.apple.com/br/app/.../id123456789"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </div>

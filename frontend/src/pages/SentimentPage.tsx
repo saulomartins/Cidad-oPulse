@@ -30,6 +30,7 @@ interface Props {
   sourceScope: "external" | "store";
   onChangeSourceScope: (scope: "external" | "store") => void;
   initialSystemId?: number | null;
+  initialSentiment?: "" | "positivo" | "neutro" | "negativo";
   isAdmin?: boolean;
   onScan: (systemId?: number) => Promise<void>;
   onCleanupIrrelevant: (systemId?: number) => Promise<void>;
@@ -54,6 +55,7 @@ export function SentimentPage({
   sourceScope,
   onChangeSourceScope,
   initialSystemId,
+  initialSentiment = "",
   isAdmin = false,
   onScan,
   onCleanupIrrelevant,
@@ -62,7 +64,7 @@ export function SentimentPage({
 }: Props) {
   const isStoreScope = sourceScope === "store";
   const [selectedSystem, setSelectedSystem] = useState<string>(initialSystemId ? String(initialSystemId) : "");
-  const [selectedSentiment, setSelectedSentiment] = useState<string>("");
+  const [selectedSentiment, setSelectedSentiment] = useState<string>(initialSentiment);
   const [selectedPlatform, setSelectedPlatform] = useState<string>("");
   const [contentTypeFilter, setContentTypeFilter] = useState<"all" | "comments" | "posts_news">("all");
   const [crisisOnly, setCrisisOnly] = useState(false);
@@ -76,6 +78,10 @@ export function SentimentPage({
   useEffect(() => {
     setSelectedSystem(initialSystemId ? String(initialSystemId) : "");
   }, [initialSystemId]);
+
+  useEffect(() => {
+    setSelectedSentiment(initialSentiment);
+  }, [initialSentiment]);
 
   const handleCopy = async (id: number, url: string) => {
     try {

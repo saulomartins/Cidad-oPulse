@@ -28,18 +28,28 @@ class GoogleNewsRSSConnector(BaseConnector):
         self,
         system,
         runtime_config: dict[str, Any],
-        max_results: int = 30,
+        max_results: int = 40,
         lookback_days: int = 365,
     ) -> list[CollectedMention]:
         queries = build_contextual_search_queries(system, max_queries=6)
         if not queries:
             return []
 
-        # Also add a dedicated opinion/feedback news query for broader sentiment coverage
+        # Dedicated balanced thematic queries (both positive milestones AND friction/problems)
         primary_q, primary_lbl = queries[0]
-        extra_opinion_q = f"{primary_q} (avaliação OR reclamação OR problema OR atualização OR elogio OR usuários)"
-        if all(q[0].lower() != extra_opinion_q.lower() for q in queries):
-            queries.append((extra_opinion_q, f"{primary_lbl} (Repercussão)"))
+        extra_queries = [
+            (
+                f"{primary_q} (erro OR instabilidade OR fora do ar OR reclamação OR lentidão OR problema OR dificuldade)",
+                f"{primary_lbl} (Críticas/Problemas)",
+            ),
+            (
+                f"{primary_q} (novidade OR atualização OR melhoria OR lançamento OR elogio OR inovação OR usuários)",
+                f"{primary_lbl} (Novidades/Melhorias)",
+            ),
+        ]
+        for eq, elbl in extra_queries:
+            if all(q[0].lower() != eq.lower() for q in queries):
+                queries.append((eq, elbl))
 
         mentions: list[CollectedMention] = []
         seen_urls: set[str] = set()
@@ -59,7 +69,7 @@ class GoogleNewsRSSConnector(BaseConnector):
                     if resp.status_code != 200:
                         continue
                     parsed = feedparser.parse(resp.text)
-                    per_query = max(6, max_results // max(1, len(queries)) + 2)
+                    per_query = max(8, max_results // max(1, len(queries)) + 3)
                     for entry in parsed.entries[:per_query]:
                         link = getattr(entry, "link", "") or ""
                         if not link or link in seen_urls:

@@ -57,6 +57,7 @@ interface Props {
   isAdmin?: boolean;
   onRefreshStarRating: (systemId: number) => Promise<void>;
   onSelectProject: (systemId: number) => void;
+  onOpenSentimentFilter?: (systemId: number, sentiment: "positivo" | "negativo") => void;
   onRunSentimentAll: () => Promise<void>;
   onRunAwardsAll: () => Promise<void>;
   onNavigate: (tab: NavTab) => void;
@@ -79,6 +80,7 @@ export function DashboardPage({
   isAdmin = false,
   onRefreshStarRating,
   onSelectProject,
+  onOpenSentimentFilter,
   onRunSentimentAll,
   onRunAwardsAll,
   onNavigate,
@@ -463,6 +465,7 @@ export function DashboardPage({
                 refreshing={refreshingStarSystemId === rating.system_id}
                 onRefresh={isAdmin ? onRefreshStarRating : undefined}
                 onSelectProject={!selectedProject ? onSelectProject : undefined}
+                onFilterSentiment={onOpenSentimentFilter}
               />
             ))}
           </div>

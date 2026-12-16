@@ -14,6 +14,8 @@ class SystemBase(BaseModel):
     urls: list[str] = Field(default_factory=list, description="URLs oficiais, portais ou links de apps")
     keywords: list[str] = Field(default_factory=list, description="Palavras-chave, hashtags, arrobas ou nomes alternativos")
     social_profiles: list[str] = Field(default_factory=list, description="Perfis públicos ou páginas IG/FB monitoradas (ex: @educacaomg, https://facebook.com/...)")
+    google_play_url: str = Field(default="", description="Link oficial na Google Play Store (opcional — monitora reviews Android apenas se preenchido)")
+    apple_store_url: str = Field(default="", description="Link oficial na Apple App Store (opcional — monitora reviews iOS apenas se preenchido)")
     stage: Literal["iniciativa", "producao"] = "iniciativa"
     access_scope: Literal["externo", "interno"] = "externo"
     uses_ai: Literal["com_ia", "sem_ia", "hibrido"] = "sem_ia"
@@ -40,6 +42,8 @@ class SystemUpdate(BaseModel):
     urls: list[str] | None = None
     keywords: list[str] | None = None
     social_profiles: list[str] | None = None
+    google_play_url: str | None = None
+    apple_store_url: str | None = None
     stage: Literal["iniciativa", "producao"] | None = None
     access_scope: Literal["externo", "interno"] | None = None
     uses_ai: Literal["com_ia", "sem_ia", "hibrido"] | None = None
@@ -412,6 +416,8 @@ class ProjectStarRatingOut(BaseModel):
     store_count: int = 0
     star_distribution: list[StarBucketOut]
     rating_reason: str
+    positive_summary: str = ""
+    negative_summary: str = ""
     positive_drivers: list[str]
     negative_drivers: list[str]
     analyzed_by: str

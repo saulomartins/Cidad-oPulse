@@ -211,8 +211,8 @@ async def _harvest_comments_for_discovered_posts(
             yt_candidates.append(u)
 
     harvest_tasks = [
-        fetch_youtube_public_comments(url, system, max_comments=25)
-        for url in yt_candidates[:5]
+        fetch_youtube_public_comments(url, system, max_comments=40)
+        for url in yt_candidates[:10]
     ]
 
     # Candidate Instagram / Facebook permalinks for Apify comment extraction
@@ -249,9 +249,9 @@ async def _harvest_comments_for_discovered_posts(
                 ig_fb_candidates.append(u)
 
         apify = ApifySocialConnector()
-        for post_url in ig_fb_candidates[:4]:
+        for post_url in ig_fb_candidates[:10]:
             harvest_tasks.append(
-                apify.collect_comments_from_post_url(post_url, system, runtime_config, max_comments=35)
+                apify.collect_comments_from_post_url(post_url, system, runtime_config, max_comments=50)
             )
 
     if not harvest_tasks:
@@ -308,9 +308,9 @@ async def run_sentiment_scan(
         crisis_highlights: list[str] = []
 
         for system in systems:
-            # Phase 1: Broad collection across News, App Stores, Social Networks & Web (max_results=30)
+            # Phase 1: Broad collection across News, App Stores (if linked), Social Networks & Web (max_results=45)
             tasks = [
-                connector.collect(system, runtime_config, max_results=30, lookback_days=lookback_days)
+                connector.collect(system, runtime_config, max_results=45, lookback_days=lookback_days)
                 for connector in selected_connectors
                 if connector.is_configured(runtime_config)
             ]

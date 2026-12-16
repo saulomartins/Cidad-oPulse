@@ -44,6 +44,7 @@ function ManagementApp() {
   const [authLabel, setAuthLabel] = useState<string>("");
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [focusedSystemId, setFocusedSystemId] = useState<number | null>(null);
+  const [focusedSentiment, setFocusedSentiment] = useState<"" | "positivo" | "neutro" | "negativo">("");
   const [sourceScope, setSourceScope] = useState<"external" | "store">("external");
   const [systems, setSystems] = useState<MonitoredSystem[]>([]);
   const [overview, setOverview] = useState<SentimentOverview | null>(null);
@@ -336,7 +337,16 @@ function ManagementApp() {
     if (systemId !== undefined) {
       setFocusedSystemId(systemId);
     }
+    if (tab !== "sentiment") {
+      setFocusedSentiment("");
+    }
     setActiveTab(tab);
+  };
+
+  const handleOpenSentimentFilter = (systemId: number, sentiment: "positivo" | "negativo") => {
+    setFocusedSystemId(systemId);
+    setFocusedSentiment(sentiment);
+    setActiveTab("sentiment");
   };
 
   const handleRefreshStarRating = async (systemId: number) => {
@@ -446,6 +456,7 @@ function ManagementApp() {
           isAdmin={authRole === "admin"}
           onRefreshStarRating={handleRefreshStarRating}
           onSelectProject={(id) => setFocusedSystemId(id)}
+          onOpenSentimentFilter={handleOpenSentimentFilter}
           onRunSentimentAll={() => handleRunSentiment(focusedSystemId ?? undefined)}
           onRunAwardsAll={() =>
             handleRunAwards({
@@ -486,6 +497,7 @@ function ManagementApp() {
           sourceScope={sourceScope}
           onChangeSourceScope={(scope) => setSourceScope(scope)}
           initialSystemId={focusedSystemId}
+          initialSentiment={focusedSentiment}
           isAdmin={authRole === "admin"}
           onScan={(id) => handleRunSentiment(id)}
           onCleanupIrrelevant={(id) => handleCleanupIrrelevant(id)}
