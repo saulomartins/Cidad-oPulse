@@ -341,6 +341,8 @@ export interface ProjectStarRating {
   opinion_count?: number;
   store_stars?: number | null;
   store_count?: number;
+  has_official_app_stores?: boolean;
+  written_reviews_stars?: number | null;
   official_store_stars?: number | null;
   official_store_ratings_count?: number;
   google_play_stars?: number | null;

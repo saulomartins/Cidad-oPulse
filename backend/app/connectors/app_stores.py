@@ -59,6 +59,24 @@ def _extract_store_ids_from_urls(system) -> tuple[list[str], list[str]]:
     return play_ids, apple_ids
 
 
+def get_official_store_urls(system) -> tuple[str, str]:
+    """Return canonical (google_play_url, apple_store_url) for a system from dedicated fields or urls_json."""
+    gp_url = (getattr(system, "google_play_url", "") or "").strip()
+    ap_url = (getattr(system, "apple_store_url", "") or "").strip()
+    play_ids, apple_ids = _extract_store_ids_from_urls(system)
+    if not gp_url and play_ids:
+        gp_url = f"https://play.google.com/store/apps/details?id={play_ids[0]}&hl=pt_BR"
+    if not ap_url and apple_ids:
+        ap_url = f"https://apps.apple.com/br/app/id{apple_ids[0]}"
+    return gp_url, ap_url
+
+
+def system_has_official_app_stores(system) -> bool:
+    """Return True if the system explicitly declares a Google Play Store or Apple App Store app link."""
+    play_ids, apple_ids = _extract_store_ids_from_urls(system)
+    return bool(play_ids or apple_ids)
+
+
 def _fetch_google_play_meta_sync(pkg: str) -> tuple[float | None, int]:
     """Fetch official aggregate star score and total ratings count from Google Play (free, no key)."""
     try:

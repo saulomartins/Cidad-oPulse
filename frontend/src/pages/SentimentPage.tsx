@@ -150,13 +150,13 @@ export function SentimentPage({
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
             {isStoreScope
-              ? "Monitor de Sentimento — Loja Pública (/avaliar)"
+              ? "Monitor de Sentimento — Lojas (Google Play, App Store & /avaliar)"
               : "Monitor de Sentimento — Redes Sociais & Imprensa"}
           </h2>
           <p className="text-sm text-slate-500">
             {isStoreScope
-              ? "Análise de sentimento isolada das avaliações diretas de usuários autenticados na loja /avaliar (sem mistura com redes sociais)."
-              : "Percepção orgânica de cidadãos, imprensa e redes sociais sobre seus sistemas (100% isolada das avaliações da loja /avaliar)."}
+              ? "Avaliações de lojas de aplicativos (Google Play / Apple App Store) e avaliações diretas do portal /avaliar — totalmente separadas das redes sociais."
+              : "Notícias, publicações e comentários das redes sociais sobre seus projetos — 100% isolados dos comentários de lojas (/avaliar, Google Play e App Store)."}
           </p>
         </div>
 
@@ -180,7 +180,7 @@ export function SentimentPage({
               }`}
             >
               <Store className="h-3.5 w-3.5" />
-              Loja Pública (/avaliar)
+              Lojas (Apps &amp; /avaliar)
             </button>
           </div>
 

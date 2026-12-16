@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.models import Mention, MonitoredSystem
 
 
-SOCIAL_PLATFORMS = {"x", "instagram", "facebook", "linkedin", "youtube", "tiktok", "reddit", "app_store", "reclame_aqui"}
+SOCIAL_PLATFORMS = {"x", "instagram", "facebook", "linkedin", "youtube", "tiktok", "reddit", "reclame_aqui"}
 STANDARD_WINDOWS: list[tuple[int, str]] = [
     (7, "7 dias"),
     (14, "14 dias"),
@@ -39,15 +39,14 @@ def mention_timestamp(m: Mention) -> datetime:
 
 
 def is_store_mention(m: Mention) -> bool:
-    """Return True if mention originated from our own public citizen storefront (/avaliar)."""
-    return (
-        (getattr(m, "source_connector", "") or "").lower() == "portal_cidadao"
-        or (getattr(m, "platform", "") or "").lower() == "portal_cidadao"
-    )
+    """Return True if mention originated from a Store (our public portal /avaliar OR Google Play / Apple App Store)."""
+    conn = (getattr(m, "source_connector", "") or "").lower()
+    plat = (getattr(m, "platform", "") or "").lower()
+    return conn in {"portal_cidadao", "app_stores"} or plat in {"portal_cidadao", "app_store"}
 
 
 def filter_mentions_by_scope(mentions: list[Mention], source_scope: str = "external") -> list[Mention]:
-    """Separate organic external social/media mentions from direct public store (/avaliar) reviews."""
+    """Separate organic external social/media mentions from Store reviews (/avaliar + Google Play / Apple App Store)."""
     scope = (source_scope or "external").lower()
     if scope == "store":
         return [m for m in mentions if is_store_mention(m)]
@@ -170,18 +169,19 @@ def _build_continuous_series(
 def _build_channel_groups(items: list[Mention], source_scope: str = "external") -> list[dict[str, Any]]:
     if source_scope == "store":
         groups_def = [
+            ("app_store", "Lojas Oficiais (Google Play & Apple App Store)", lambda p: p == "app_store"),
             ("portal_cidadao", "Loja Pública (/avaliar) — Usuários Diretos", lambda p: p == "portal_cidadao"),
         ]
     elif source_scope == "all":
         groups_def = [
             ("redes_sociais", "Redes Sociais", lambda p: p in SOCIAL_PLATFORMS),
-            ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS and p != "portal_cidadao"),
-            ("portal_cidadao", "Loja Pública (/avaliar)", lambda p: p == "portal_cidadao"),
+            ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS and p not in {"portal_cidadao", "app_store"}),
+            ("portal_cidadao", "Lojas (/avaliar, Google Play & App Store)", lambda p: p in {"portal_cidadao", "app_store"}),
         ]
     else:
         groups_def = [
             ("redes_sociais", "Redes Sociais", lambda p: p in SOCIAL_PLATFORMS),
-            ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS and p != "portal_cidadao"),
+            ("internet", "Internet, Portais & Notícias", lambda p: p not in SOCIAL_PLATFORMS and p not in {"portal_cidadao", "app_store"}),
         ]
     out: list[dict[str, Any]] = []
     for gid, label, pred in groups_def:

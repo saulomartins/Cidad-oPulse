@@ -162,9 +162,15 @@ def list_mentions(
     if system_id is not None:
         q = q.filter(Mention.system_id == system_id)
     if source_scope == "external":
-        q = q.filter(Mention.source_connector != "portal_cidadao", Mention.platform != "portal_cidadao")
+        q = q.filter(
+            Mention.source_connector.notin_(["portal_cidadao", "app_stores"]),
+            Mention.platform.notin_(["portal_cidadao", "app_store"]),
+        )
     elif source_scope == "store":
-        q = q.filter((Mention.source_connector == "portal_cidadao") | (Mention.platform == "portal_cidadao"))
+        q = q.filter(
+            (Mention.source_connector.in_(["portal_cidadao", "app_stores"]))
+            | (Mention.platform.in_(["portal_cidadao", "app_store"]))
+        )
     if sentiment:
         q = q.filter(Mention.sentiment == sentiment)
     if platform:

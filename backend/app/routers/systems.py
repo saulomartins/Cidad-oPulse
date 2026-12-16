@@ -22,13 +22,13 @@ def _slugify(text: str) -> str:
 
 
 def _serialize_system(db: Session, sys_obj: MonitoredSystem) -> SystemOut:
-    # External mentions ONLY (Redes Sociais & Imprensa) — never mixed with store reviews
+    # External mentions ONLY (Redes Sociais & Imprensa) — never mixed with /avaliar or Google Play / App Store reviews
     mentions_count, avg_sent = (
         db.query(func.count(Mention.id), func.avg(Mention.sentiment_score))
         .filter(
             Mention.system_id == sys_obj.id,
-            Mention.source_connector != "portal_cidadao",
-            Mention.platform != "portal_cidadao",
+            Mention.source_connector.notin_(["portal_cidadao", "app_stores"]),
+            Mention.platform.notin_(["portal_cidadao", "app_store"]),
         )
         .first()
     )

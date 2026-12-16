@@ -236,10 +236,10 @@ export function DashboardPage({
               <Scale className="h-3 w-3 text-cyan-300" /> Análise Separada • Sem Contaminação de Amostra
             </div>
             <h3 className="mt-1.5 text-base font-bold text-slate-900">
-              Redes Sociais &amp; Imprensa (Público Externo) vs. Loja Pública (/avaliar — Usuários Diretos)
+              Redes Sociais &amp; Imprensa (Orgânico) vs. Lojas (Google Play / App Store &amp; /avaliar)
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              Para evitar viés de seleção (pesquisa restrita a quem já usa o produto) e contaminação entre satisfação do cliente e percepção pública espontânea, cada visão é calculada de forma 100% isolada.
+              Notícias, posts e comentários de redes sociais são calculados de forma 100% isolada das lojas. Projetos com aplicativo (ex.: Minha Escola MG) exibem sua nota oficial da Google Play / Apple App Store na visão de Lojas; sistemas web usam a Loja Pública (/avaliar).
             </p>
           </div>
 
@@ -262,7 +262,7 @@ export function DashboardPage({
               }`}
             >
               <Store className="h-3.5 w-3.5" />
-              Focar Loja (/avaliar)
+              Focar Lojas (Apps &amp; /avaliar)
             </button>
           </div>
         </div>
@@ -302,7 +302,7 @@ export function DashboardPage({
               </div>
             </div>
             <p className="mt-1.5 text-[11px] text-slate-500">
-              Instagram, Facebook, YouTube, X, Reddit e Imprensa — opinião espontânea sem avaliações da loja.
+              Notícias, Instagram, Facebook, YouTube, X, Reddit e web — 100% isolado de comentários das lojas (/avaliar, Google Play e App Store).
             </p>
           </div>
 
@@ -316,7 +316,7 @@ export function DashboardPage({
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-cyan-900">
                 <Store className="h-4 w-4 text-cyan-600" />
-                Visão 2 — Loja Pública (/avaliar — Usuários Diretos)
+                Visão 2 — Lojas (Google Play / App Store &amp; /avaliar)
               </span>
               <div className="flex items-center gap-1.5">
                 {isStoreScope && (
@@ -329,7 +329,7 @@ export function DashboardPage({
                   onClick={() => onNavigate("reviews")}
                   className="rounded-lg border border-cyan-300 bg-white px-2 py-0.5 text-[10px] font-bold text-cyan-800 hover:bg-cyan-50"
                 >
-                  Responder loja →
+                  Responder /avaliar →
                 </button>
               </div>
             </div>
@@ -343,14 +343,14 @@ export function DashboardPage({
                 )}
               </div>
               <div className="text-xs text-slate-600">
-                <strong>{storeOverview?.total_mentions ?? 0}</strong> avaliação(ões) autenticada(s) (
+                <strong>{storeOverview?.total_mentions ?? 0}</strong> comentário(s) de loja analisado(s) (
                 <span className="font-semibold text-emerald-700">{storeOverview?.positive_count ?? 0} pos</span> •{" "}
                 <span>{storeOverview?.neutral_count ?? 0} neu</span> •{" "}
                 <span className="font-semibold text-rose-700">{storeOverview?.negative_count ?? 0} neg</span>)
               </div>
             </div>
             <p className="mt-1.5 text-[11px] text-slate-500">
-              Usuários logados (Google/Apple/Conta) avaliando diretamente no portal /avaliar — métrica de satisfação de produto.
+              Nota oficial da Google Play / Apple App Store para projetos com app + avaliações diretas no portal /avaliar para sistemas web.
             </p>
           </div>
         </div>
@@ -361,8 +361,17 @@ export function DashboardPage({
             {(selectedProject ? [selectedProject] : systems).map((sys) => {
               const ext = externalStarRatings.find((r) => r.system_id === sys.id);
               const sto = storeStarRatings.find((r) => r.system_id === sys.id);
-              const hasBoth = Boolean(ext && ext.total_mentions > 0 && sto && sto.total_mentions > 0);
+              const stoHasScore = Boolean(
+                sto &&
+                  (sto.total_mentions > 0 ||
+                    (sto.official_store_stars !== null && sto.official_store_stars !== undefined))
+              );
+              const hasBoth = Boolean(ext && ext.total_mentions > 0 && stoHasScore);
               const gap = hasBoth ? Number((sto!.stars - ext!.stars).toFixed(1)) : null;
+              const isOfficialApp = Boolean(sto?.has_official_app_stores);
+              const storeCountDisplay = isOfficialApp && (sto?.official_store_ratings_count ?? 0) > 0
+                ? `${(sto?.official_store_ratings_count ?? 0).toLocaleString("pt-BR")} aval.`
+                : `${sto?.total_mentions ?? 0} aval.`;
               return (
                 <div
                   key={sys.id}
@@ -399,19 +408,27 @@ export function DashboardPage({
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-100 bg-white px-3 py-2 md:col-span-4">
+                  <div
+                    className={`flex items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 md:col-span-4 ${
+                      isOfficialApp ? "border-emerald-200" : "border-cyan-100"
+                    }`}
+                  >
                     <div>
-                      <div className="text-[10px] font-bold uppercase text-cyan-800">Loja Pública (/avaliar)</div>
+                      <div
+                        className={`text-[10px] font-bold uppercase ${
+                          isOfficialApp ? "text-emerald-800" : "text-cyan-800"
+                        }`}
+                      >
+                        {isOfficialApp ? "Lojas Oficiais (Play / App Store)" : "Loja Pública (/avaliar)"}
+                      </div>
                       <div className="mt-0.5 flex items-center gap-1.5">
                         <span className="text-base font-extrabold text-slate-900">
-                          {sto && sto.total_mentions > 0 ? `${sto.stars.toFixed(1).replace(".", ",")}★` : "—"}
+                          {stoHasScore ? `${sto!.stars.toFixed(1).replace(".", ",")}★` : "—"}
                         </span>
-                        {sto && sto.total_mentions > 0 && <StarRow stars={sto.stars} size="sm" />}
+                        {stoHasScore && <StarRow stars={sto!.stars} size="sm" />}
                       </div>
                     </div>
-                    <span className="text-[11px] font-medium text-slate-500">
-                      {sto?.total_mentions ?? 0} aval.
-                    </span>
+                    <span className="text-[11px] font-medium text-slate-500">{storeCountDisplay}</span>
                   </div>
 
                   <div className="flex items-center justify-end md:col-span-1">
@@ -422,7 +439,7 @@ export function DashboardPage({
                             ? "bg-amber-100 text-amber-900"
                             : "bg-emerald-100 text-emerald-800"
                         }`}
-                        title="Diferença (Loja menos Redes Sociais). Diferenças grandes indicam divergência entre satisfação de quem usa e percepção pública externa."
+                        title="Diferença (Lojas menos Redes Sociais). Diferenças grandes indicam divergência entre a nota nas lojas e a percepção nas redes/imprensa."
                       >
                         Δ {gap > 0 ? `+${gap.toFixed(1).replace(".", ",")}` : gap.toFixed(1).replace(".", ",")}★
                       </span>
@@ -444,15 +461,15 @@ export function DashboardPage({
             <div>
               <h3 className="text-base font-bold text-slate-900">
                 {selectedProject
-                  ? `Avaliação por Estrelas (${isStoreScope ? "Loja Pública" : "Redes Sociais & Imprensa"}) — ${selectedProject.name}`
+                  ? `Avaliação por Estrelas (${isStoreScope ? "Lojas" : "Redes Sociais & Imprensa"}) — ${selectedProject.name}`
                   : isStoreScope
-                  ? "Avaliação por Estrelas — Visão Loja Pública (/avaliar)"
+                  ? "Avaliação por Estrelas — Visão Lojas (Google Play / App Store & /avaliar)"
                   : "Avaliação por Estrelas — Visão Redes Sociais & Imprensa"}
               </h3>
               <p className="text-xs text-slate-500">
                 {isStoreScope
-                  ? "Nota real de 1 a 5 estrelas atribuída por usuários autenticados na loja /avaliar, com síntese dos elogios e queixas diretas."
-                  : "Nota de 1 a 5 estrelas calculada pela IA exclusivamente sobre notícias, imprensa e comentários espontâneos nas redes sociais (sem dados da loja)."}
+                  ? "Nota oficial da Google Play / Apple App Store para projetos com aplicativo + nota direta dos usuários na loja /avaliar para sistemas web."
+                  : "Nota de 1 a 5 estrelas calculada exclusivamente sobre notícias, posts e comentários espontâneos nas redes sociais (100% sem dados das lojas)."}
               </p>
             </div>
           </div>

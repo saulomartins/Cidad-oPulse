@@ -151,13 +151,18 @@ def _is_friction_item(m: Mention) -> bool:
 
 def _filter_by_channel_group(mentions: list[Mention], channel_group: str) -> list[Mention]:
     if channel_group == "portal_cidadao":
-        return [m for m in mentions if (m.platform or "").lower() == "portal_cidadao"]
+        return [m for m in mentions if (m.platform or "").lower() in {"portal_cidadao", "app_store"}]
     if channel_group == "instagram_facebook":
         return [m for m in mentions if (m.platform or "").lower() in {"instagram", "facebook"}]
     if channel_group == "redes_sociais":
         return [m for m in mentions if (m.platform or "").lower() in SOCIAL_PLATFORMS]
     if channel_group == "internet":
-        return [m for m in mentions if (m.platform or "").lower() not in SOCIAL_PLATFORMS and (m.platform or "").lower() != "portal_cidadao"]
+        return [
+            m
+            for m in mentions
+            if (m.platform or "").lower() not in SOCIAL_PLATFORMS
+            and (m.platform or "").lower() not in {"portal_cidadao", "app_store"}
+        ]
     return mentions
 
 

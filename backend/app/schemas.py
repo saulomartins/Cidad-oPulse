@@ -416,6 +416,8 @@ class ProjectStarRatingOut(BaseModel):
     opinion_count: int = 0
     store_stars: float | None = None
     store_count: int = 0
+    has_official_app_stores: bool = False
+    written_reviews_stars: float | None = None
     official_store_stars: float | None = None
     official_store_ratings_count: int = 0
     google_play_stars: float | None = None

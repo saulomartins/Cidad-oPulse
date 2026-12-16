@@ -18,6 +18,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Star,
   Store,
@@ -567,6 +568,11 @@ export function PublicStorePage() {
                             </>
                           )}
                         </span>
+                        {detail.has_official_app_stores && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-900">
+                            <Smartphone className="h-3 w-3" /> App Oficial (Google Play / App Store)
+                          </span>
+                        )}
                         <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-semibold text-indigo-700">
                           {detail.citizen_area}
                         </span>
@@ -607,7 +613,7 @@ export function PublicStorePage() {
                   <div className="flex items-center gap-5">
                     <div className="text-center">
                       <div className="text-5xl font-extrabold text-slate-900">
-                        {detail.total_evaluations > 0
+                        {detail.total_evaluations > 0 || detail.official_store_stars
                           ? detail.stars.toFixed(1).replace(".", ",")
                           : "—"}
                       </div>
@@ -615,7 +621,8 @@ export function PublicStorePage() {
                         <StarRow stars={detail.stars} size="md" />
                       </div>
                       <div className="mt-1 text-[11px] font-semibold text-slate-500">
-                        {detail.total_evaluations} avaliações
+                        {detail.total_evaluations.toLocaleString("pt-BR")}{" "}
+                        {detail.has_official_app_stores ? "avaliações nas lojas" : "avaliações"}
                       </div>
                     </div>
 
@@ -642,15 +649,85 @@ export function PublicStorePage() {
                       ))}
                     </div>
                   </div>
+                  {detail.has_official_app_stores && (
+                    <div className="mt-3 flex flex-wrap gap-1.5 border-t border-amber-100 pt-2.5 text-[11px]">
+                      {detail.google_play_stars !== null && detail.google_play_stars !== undefined && (
+                        <span className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 font-bold text-emerald-800">
+                          Google Play: {detail.google_play_stars.toFixed(1).replace(".", ",")}★
+                          {(detail.google_play_ratings_count ?? 0) > 0
+                            ? ` (${(detail.google_play_ratings_count ?? 0).toLocaleString("pt-BR")})`
+                            : ""}
+                        </span>
+                      )}
+                      {detail.apple_store_stars !== null && detail.apple_store_stars !== undefined && (
+                        <span className="rounded-full bg-slate-900 px-2.5 py-0.5 font-bold text-white">
+                          App Store: {detail.apple_store_stars.toFixed(1).replace(".", ",")}★
+                          {(detail.apple_store_ratings_count ?? 0) > 0
+                            ? ` (${(detail.apple_store_ratings_count ?? 0).toLocaleString("pt-BR")})`
+                            : ""}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <p className="mt-3 border-t border-amber-100 pt-2.5 text-[11px] text-slate-600">
                     <Sparkles className="mr-1 inline h-3.5 w-3.5 text-indigo-600" />
-                    <strong>{detail.citizen_reviews_count}</strong> avaliação(ões) direta(s) de usuários autenticados nesta loja (isoladas das redes sociais).
+                    {detail.has_official_app_stores ? (
+                      <>
+                        Nota oficial consolidada da <strong>Google Play / Apple App Store</strong> •{" "}
+                        <strong>{detail.citizen_reviews_count}</strong> comentário(s) escrito(s) sincronizado(s) das lojas.
+                      </>
+                    ) : (
+                      <>
+                        <strong>{detail.citizen_reviews_count}</strong> avaliação(ões) direta(s) de usuários autenticados nesta loja (isoladas das redes sociais).
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* Review Composer Card */}
+            {/* Review Composer Card OR Official App Store Redirect Banner */}
+            {detail.has_official_app_stores ? (
+              <div className="rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-cyan-50/50 p-6 shadow-sm">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3.5">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
+                      <Smartphone className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-900">
+                        Avalie o {detail.name} diretamente nas Lojas Oficiais
+                      </h2>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                        Como este projeto já possui aplicativo publicado na Google Play / Apple App Store, o envio de comentários neste portal fica desabilitado para evitar duplicidade. Deixe sua avaliação diretamente na loja oficial do seu celular — ela já é acompanhada aqui!
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2.5">
+                    {detail.google_play_url && (
+                      <a
+                        href={detail.google_play_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                      >
+                        Avaliar na Google Play <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                    {detail.apple_store_url && (
+                      <a
+                        href={detail.apple_store_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-slate-800"
+                      >
+                        Avaliar na App Store <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="rounded-3xl border border-indigo-200 bg-white p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -842,12 +919,15 @@ export function PublicStorePage() {
                 </form>
               )}
             </div>
+            )}
 
             {/* Citizen Reviews List */}
             <section className="space-y-3">
               <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
                 <MessageSquare className="h-4 w-4 text-indigo-600" />
-                Avaliações e Comentários dos Usuários ({detail.reviews.length})
+                {detail.has_official_app_stores
+                  ? `Comentários Recentes das Lojas Oficiais (${detail.reviews.length})`
+                  : `Avaliações e Comentários dos Usuários (${detail.reviews.length})`}
               </h3>
 
               {detail.access_scope === "interno" && detail.locked ? (
@@ -857,7 +937,15 @@ export function PublicStorePage() {
                 </div>
               ) : detail.reviews.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-12 text-center text-sm text-slate-500">
-                  Ainda não há avaliações diretas neste portal para <strong>{detail.name}</strong>. Seja o primeiro a avaliar!
+                  {detail.has_official_app_stores ? (
+                    <>
+                      Ainda não há comentários escritos sincronizados das lojas oficiais para <strong>{detail.name}</strong>. Use os botões acima para avaliar na Google Play ou Apple App Store.
+                    </>
+                  ) : (
+                    <>
+                      Ainda não há avaliações diretas neste portal para <strong>{detail.name}</strong>. Seja o primeiro a avaliar!
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -883,8 +971,20 @@ export function PublicStorePage() {
                                     Você
                                   </span>
                                 )}
-                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
-                                  {rev.author_provider === "segid"
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                    rev.author_provider === "google_play"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : rev.author_provider === "apple_store"
+                                      ? "bg-slate-900 text-white"
+                                      : "bg-slate-100 text-slate-500"
+                                  }`}
+                                >
+                                  {rev.author_provider === "google_play"
+                                    ? "Google Play Store"
+                                    : rev.author_provider === "apple_store"
+                                    ? "Apple App Store"
+                                    : rev.author_provider === "segid"
                                     ? "Servidor verificado via SEG.ID"
                                     : rev.author_provider === "google"
                                     ? "Verificado via Google"
@@ -1138,6 +1238,11 @@ export function PublicStorePage() {
                               >
                                 {sys.access_scope === "interno" ? "SEG.ID" : "Externo"}
                               </span>
+                              {sys.has_official_app_stores && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                                  <Smartphone className="h-2.5 w-2.5" /> App nas Lojas
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                               <span className="font-semibold text-indigo-700">{sys.citizen_area}</span>
@@ -1154,11 +1259,13 @@ export function PublicStorePage() {
 
                         <div className="shrink-0 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-center">
                           <div className="flex items-center justify-center gap-1 text-base font-extrabold text-slate-900">
-                            {sys.total_evaluations > 0 ? sys.stars.toFixed(1).replace(".", ",") : "—"}
+                            {sys.total_evaluations > 0 || sys.official_store_stars
+                              ? sys.stars.toFixed(1).replace(".", ",")
+                              : "—"}
                             <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
                           </div>
                           <div className="text-[10px] font-semibold text-amber-900">
-                            {sys.total_evaluations} aval.
+                            {sys.total_evaluations.toLocaleString("pt-BR")} aval.
                           </div>
                         </div>
                       </div>
@@ -1171,9 +1278,17 @@ export function PublicStorePage() {
                     <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
                       <div className="flex items-center gap-2 text-xs text-slate-500">
                         <StarRow stars={sys.stars} size="sm" />
-                        <span>({sys.citizen_reviews_count} na loja)</span>
+                        <span>
+                          {sys.has_official_app_stores
+                            ? `(${sys.citizen_reviews_count} reviews nas lojas)`
+                            : `(${sys.citizen_reviews_count} na loja)`}
+                        </span>
                       </div>
-                      {sys.locked ? (
+                      {sys.has_official_app_stores ? (
+                        <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white group-hover:bg-emerald-700">
+                          Ver nota &amp; abrir lojas →
+                        </span>
+                      ) : sys.locked ? (
                         <span className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-3 py-1.5 text-xs font-bold text-violet-900">
                           <Lock className="h-3.5 w-3.5" />
                           {sys.access_scope === "interno" ? "Requer SEG.ID" : "Conta Cidadão"}

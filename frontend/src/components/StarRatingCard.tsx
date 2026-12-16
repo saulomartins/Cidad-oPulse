@@ -48,21 +48,28 @@ export function StarRatingCard({
   onSelectProject,
   onFilterSentiment,
 }: Props) {
-  const badgeTone =
-    rating.total_mentions === 0
-      ? "bg-slate-100 text-slate-600"
-      : rating.stars >= 4.0
-      ? "bg-emerald-100 text-emerald-800"
-      : rating.stars >= 3.0
-      ? "bg-amber-100 text-amber-800"
-      : "bg-rose-100 text-rose-800";
-
   const isStore = rating.source_scope === "store";
+  const isOfficialAppStore = isStore && Boolean(rating.has_official_app_stores);
+  const hasScore =
+    rating.total_mentions > 0 ||
+    (rating.official_store_stars !== null && rating.official_store_stars !== undefined);
+
+  const badgeTone = !hasScore
+    ? "bg-slate-100 text-slate-600"
+    : rating.stars >= 4.0
+    ? "bg-emerald-100 text-emerald-800"
+    : rating.stars >= 3.0
+    ? "bg-amber-100 text-amber-800"
+    : "bg-rose-100 text-rose-800";
 
   return (
     <div
       className={`rounded-2xl border bg-white p-5 shadow-sm transition ${
-        isStore ? "border-cyan-200 hover:border-cyan-300" : "border-slate-200 hover:border-indigo-200"
+        isOfficialAppStore
+          ? "border-emerald-200 hover:border-emerald-300"
+          : isStore
+          ? "border-cyan-200 hover:border-cyan-300"
+          : "border-slate-200 hover:border-indigo-200"
       }`}
     >
       {/* Header */}
@@ -85,10 +92,18 @@ export function StarRatingCard({
             </span>
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                isStore ? "bg-cyan-100 text-cyan-900" : "bg-indigo-100 text-indigo-800"
+                isOfficialAppStore
+                  ? "bg-emerald-100 text-emerald-900"
+                  : isStore
+                  ? "bg-cyan-100 text-cyan-900"
+                  : "bg-indigo-100 text-indigo-800"
               }`}
             >
-              {isStore ? (
+              {isOfficialAppStore ? (
+                <>
+                  <Smartphone className="h-3 w-3" /> Lojas Oficiais (Google Play / App Store)
+                </>
+              ) : isStore ? (
                 <>
                   <Store className="h-3 w-3" /> Loja Pública (/avaliar)
                 </>
@@ -101,16 +116,20 @@ export function StarRatingCard({
           </div>
           <p className="mt-0.5 text-[11px] text-slate-500">
             {rating.citizen_area} •{" "}
-            {isStore
+            {isOfficialAppStore
+              ? "Nota oficial acumulada nas lojas de aplicativos (Google Play / App Store) + análise dos comentários escritos"
+              : isStore
               ? "Nota direta de usuários autenticados na Loja Pública (/avaliar) — isolada das redes sociais"
-              : "Opinião orgânica externa (notícias, imprensa e comentários públicos) — sem contaminação da loja"}
+              : "Opinião orgânica externa (notícias, posts e comentários das redes sociais) — 100% sem influência de lojas"}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-700">
             <Sparkles className="h-3 w-3" />
-            {rating.analyzed_by === "nota_direta_loja"
+            {rating.analyzed_by === "lojas_oficiais"
+              ? "Nota Oficial das Lojas"
+              : rating.analyzed_by === "nota_direta_loja"
               ? "Média Direta dos Usuários"
               : rating.analyzed_by === "sentimento_calculado"
               ? "Cálculo de Sentimento"
@@ -135,14 +154,21 @@ export function StarRatingCard({
       <div className="mt-4 grid items-center gap-5 sm:grid-cols-12">
         <div className="flex flex-col items-center justify-center rounded-2xl border border-amber-100 bg-gradient-to-b from-amber-50/70 to-white px-4 py-4 text-center sm:col-span-4">
           <div className="text-5xl font-extrabold tracking-tight text-slate-900">
-            {rating.total_mentions > 0 ? rating.stars.toFixed(1).replace(".", ",") : "—"}
+            {hasScore ? rating.stars.toFixed(1).replace(".", ",") : "—"}
           </div>
           <div className="mt-1.5">
             <StarRow stars={rating.stars} size="lg" />
           </div>
           <p className="mt-2 text-xs font-medium text-slate-500">
-            {rating.total_mentions} avaliação{rating.total_mentions === 1 ? "" : "ões"}
+            {isOfficialAppStore && (rating.official_store_ratings_count ?? 0) > 0
+              ? `${(rating.official_store_ratings_count ?? 0).toLocaleString("pt-BR")} avaliações nas lojas`
+              : `${rating.total_mentions} avaliação${rating.total_mentions === 1 ? "" : "ões"}`}
           </p>
+          {isOfficialAppStore && rating.total_mentions > 0 && (
+            <p className="mt-0.5 text-[10px] text-slate-400">
+              {rating.total_mentions} comentário(s) escrito(s) analisado(s)
+            </p>
+          )}
         </div>
 
         {/* 5..1 Horizontal Bars */}
@@ -175,10 +201,37 @@ export function StarRatingCard({
 
           {/* Channel Breakdown Split (strictly respecting source_scope) */}
           <div className="mt-2.5 flex flex-wrap gap-2 pt-1.5 text-[11px]">
-            {isStore ? (
+            {isOfficialAppStore ? (
+              <>
+                {rating.google_play_stars !== null && rating.google_play_stars !== undefined && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-900">
+                    <Smartphone className="h-3 w-3 text-emerald-600" />
+                    Google Play: {rating.google_play_stars.toFixed(1).replace(".", ",")}★
+                    {(rating.google_play_ratings_count ?? 0) > 0
+                      ? ` (${(rating.google_play_ratings_count ?? 0).toLocaleString("pt-BR")})`
+                      : ""}
+                  </span>
+                )}
+                {rating.apple_store_stars !== null && rating.apple_store_stars !== undefined && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 font-semibold text-white">
+                    <Smartphone className="h-3 w-3 text-slate-300" />
+                    App Store: {rating.apple_store_stars.toFixed(1).replace(".", ",")}★
+                    {(rating.apple_store_ratings_count ?? 0) > 0
+                      ? ` (${(rating.apple_store_ratings_count ?? 0).toLocaleString("pt-BR")})`
+                      : ""}
+                  </span>
+                )}
+                {rating.written_reviews_stars !== null && rating.written_reviews_stars !== undefined && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                    <MessageSquare className="h-3 w-3 text-indigo-600" />
+                    Comentários escritos: {rating.written_reviews_stars.toFixed(1).replace(".", ",")}★ ({rating.total_mentions})
+                  </span>
+                )}
+              </>
+            ) : isStore ? (
               <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-2.5 py-1 font-semibold text-cyan-900">
                 <Store className="h-3 w-3 text-cyan-600" />
-                Avaliações Diretas da Loja:{" "}
+                Avaliações Diretas (/avaliar):{" "}
                 {rating.store_stars !== null && rating.store_stars !== undefined
                   ? `${rating.store_stars.toFixed(1).replace(".", ",")}★ (${rating.store_count ?? rating.total_mentions})`
                   : "Sem avaliações ainda"}
@@ -201,7 +254,7 @@ export function StarRatingCard({
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-900">
                   <MessageSquare className="h-3 w-3 text-indigo-600" />
-                  Comentários &amp; Reviews:{" "}
+                  Comentários Redes:{" "}
                   {rating.comments_stars !== null && rating.comments_stars !== undefined
                     ? `${rating.comments_stars.toFixed(1).replace(".", ",")}★ (${rating.comments_count ?? 0})`
                     : "—"}
@@ -222,64 +275,44 @@ export function StarRatingCard({
         </div>
       </div>
 
-      {/* Official Google Play / Apple App Store Rating vs Social/Press Gap Comparison */}
-      {!isStore && rating.official_store_stars !== null && rating.official_store_stars !== undefined && (
-        <div className="mt-4 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50/70 via-white to-amber-50/60 p-3.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+      {/* Official Google Play / Apple App Store Rating vs Social/Press Gap Comparison (Shown on Store View!) */}
+      {isOfficialAppStore &&
+        rating.official_store_stars !== null &&
+        rating.official_store_stars !== undefined &&
+        rating.official_store_gap_reason && (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50/70 via-white to-amber-50/60 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wide text-emerald-900">
-                <Smartphone className="h-3.5 w-3.5 text-emerald-700" />
-                Nota Oficial nas Lojas vs. Redes Sociais &amp; Mídia
+                <Scale className="h-3.5 w-3.5 text-emerald-700" />
+                Lojas Oficiais vs. Redes Sociais &amp; Imprensa
               </span>
-              {rating.google_play_stars !== null && rating.google_play_stars !== undefined && (
-                <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                  Google Play: {rating.google_play_stars.toFixed(1).replace(".", ",")}★
-                  {(rating.google_play_ratings_count ?? 0) > 0
-                    ? ` (${(rating.google_play_ratings_count ?? 0).toLocaleString("pt-BR")})`
-                    : ""}
-                </span>
-              )}
-              {rating.apple_store_stars !== null && rating.apple_store_stars !== undefined && (
-                <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
-                  App Store: {rating.apple_store_stars.toFixed(1).replace(".", ",")}★
-                  {(rating.apple_store_ratings_count ?? 0) > 0
-                    ? ` (${(rating.apple_store_ratings_count ?? 0).toLocaleString("pt-BR")})`
-                    : ""}
+              {rating.official_store_gap !== null && rating.official_store_gap !== undefined && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                    Math.abs(rating.official_store_gap) >= 0.5
+                      ? "border border-amber-300 bg-amber-100 text-amber-900"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  Diferença Redes vs. Lojas: Δ{" "}
+                  {rating.official_store_gap > 0
+                    ? `+${rating.official_store_gap.toFixed(1).replace(".", ",")}`
+                    : rating.official_store_gap.toFixed(1).replace(".", ",")}
+                  ★
                 </span>
               )}
             </div>
-
-            {rating.official_store_gap !== null && rating.official_store_gap !== undefined && (
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
-                  Math.abs(rating.official_store_gap) >= 0.5
-                    ? "bg-amber-100 text-amber-900 border border-amber-300"
-                    : "bg-emerald-100 text-emerald-800"
-                }`}
-              >
-                Lojas {rating.official_store_stars.toFixed(1).replace(".", ",")}★ vs. Redes{" "}
-                {rating.stars.toFixed(1).replace(".", ",")}★ (Δ{" "}
-                {rating.official_store_gap > 0
-                  ? `+${rating.official_store_gap.toFixed(1).replace(".", ",")}`
-                  : rating.official_store_gap.toFixed(1).replace(".", ",")}
-                ★)
-              </span>
-            )}
-          </div>
-
-          {rating.official_store_gap_reason && (
             <p className="mt-2 leading-relaxed text-slate-800">
               <strong className="text-slate-900">Por que existe essa diferença?</strong>{" "}
               {rating.official_store_gap_reason}
             </p>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
       {/* WHY THIS RATING (AI Explanation) */}
       <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs leading-relaxed text-slate-800">
         <span className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-indigo-800">
-          Por que essa nota de {rating.total_mentions > 0 ? `${rating.stars.toFixed(1).replace(".", ",")}★` : "estrelas"}?
+          Por que essa nota de {hasScore ? `${rating.stars.toFixed(1).replace(".", ",")}★` : "estrelas"}?
         </span>
         {rating.rating_reason}
       </div>

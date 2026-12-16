@@ -237,7 +237,7 @@ export function Layout({
               {showScopeSwitcher && (
                 <div
                   className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
-                  title="Análise separada sem contaminação: Redes Sociais/Imprensa (público externo orgânico) vs. Loja Pública /avaliar (usuários diretos)"
+                  title="Análise separada sem contaminação: Redes Sociais & Imprensa (notícias, posts e comentários das redes) vs. Visão de Lojas (Google Play/App Store para apps e /avaliar para sistemas web)"
                 >
                   <button
                     type="button"
@@ -261,7 +261,7 @@ export function Layout({
                     }`}
                   >
                     <Store className="h-3.5 w-3.5" />
-                    Loja Pública (/avaliar)
+                    Lojas (Apps &amp; /avaliar)
                   </button>
                 </div>
               )}

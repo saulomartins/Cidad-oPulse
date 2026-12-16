@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.config import get_runtime_config
-from app.connectors.app_stores import fetch_official_store_ratings
+from app.connectors.app_stores import fetch_official_store_ratings, system_has_official_app_stores
 from app.models import CitizenReview, Mention, MonitoredSystem
 from app.services.gemini_client import call_gemini_interaction, extract_json_payload
 from app.services.sentiment import extract_explicit_store_stars
@@ -70,9 +70,35 @@ def _build_deterministic_explanation(
     comments_stars: float | None = None,
     store_stars: float | None = None,
     source_scope: str = "external",
+    has_official_app_stores: bool = False,
+    official_store_stars: float | None = None,
+    official_store_ratings_count: int = 0,
+    written_reviews_stars: float | None = None,
 ) -> tuple[str, str, str, list[str], list[str]]:
     total = len(mentions)
     if total == 0:
+        if source_scope == "store" and has_official_app_stores:
+            if official_store_stars is not None:
+                ratings_str = (
+                    f"{official_store_ratings_count:,}".replace(",", ".")
+                    if official_store_ratings_count > 0
+                    else "histórico"
+                )
+                return (
+                    f"Nas lojas oficiais (Google Play / Apple App Store), {system_name} possui nota acumulada de {official_store_stars:.1f} de 5 estrelas ({ratings_str} avaliações totais). "
+                    "Execute uma varredura de sentimento para coletar os comentários escritos recentes das lojas e detalhar elogios e críticas.",
+                    f"Nota oficial consolidada de {official_store_stars:.1f}★ nas lojas oficiais ({ratings_str} avaliações).",
+                    "Ainda não há comentários escritos recentes coletados das lojas para detalhar críticas pontuais.",
+                    [],
+                    [],
+                )
+            return (
+                f"{system_name} possui aplicativo vinculado às lojas oficiais (Google Play / Apple App Store), mas ainda não há avaliações coletadas. Execute uma varredura para sincronizar os comentários das lojas.",
+                "",
+                "",
+                [],
+                [],
+            )
         if source_scope == "store":
             return (
                 f"Ainda não há avaliações enviadas na Loja Pública (/avaliar) para {system_name}. Compartilhe o link da loja com usuários para gerar a nota direta do produto.",
@@ -96,14 +122,30 @@ def _build_deterministic_explanation(
     pos_pct = round(len(pos) / total * 100)
     neg_pct = round(len(neg) / total * 100)
 
-    if source_scope == "store":
+    if source_scope == "store" and has_official_app_stores:
+        ratings_str = (
+            f"{official_store_ratings_count:,}".replace(",", ".")
+            if official_store_ratings_count > 0
+            else f"{total}"
+        )
+        if official_store_stars is not None:
+            parts = [
+                f"Nas lojas oficiais (Google Play / Apple App Store), {system_name} registra nota acumulada de {official_store_stars:.1f} de 5 estrelas em {ratings_str} avaliações totais.",
+                f"Nos {total} comentário(s) escrito(s) recentes analisados nas lojas ({pos_pct}% positivos, {round(len(neu) / total * 100)}% neutros e {neg_pct}% negativos), a média textual foi de {(written_reviews_stars or stars):.1f}★.",
+            ]
+        else:
+            parts = [
+                f"Nas lojas oficiais (Google Play / Apple App Store), {system_name} obteve média de {stars:.1f} de 5 estrelas nos {total} comentário(s) escrito(s) coletado(s) "
+                f"({pos_pct}% positivos, {round(len(neu) / total * 100)}% neutros e {neg_pct}% negativos)."
+            ]
+    elif source_scope == "store":
         parts = [
             f"Na Loja Pública (/avaliar), {system_name} obteve média direta de {stars:.1f} de 5 estrelas em {total} avaliação(ões) "
             f"de usuários autenticados ({pos_pct}% positivas, {round(len(neu) / total * 100)}% neutras e {neg_pct}% negativas)."
         ]
     else:
         parts = [
-            f"Nas redes sociais, imprensa e canais públicos, {system_name} recebeu {stars:.1f} de 5 estrelas com base em {total} registro(s) analisado(s) "
+            f"Nas redes sociais e imprensa (sem influência de lojas), {system_name} recebeu {stars:.1f} de 5 estrelas com base em {total} registro(s) analisado(s) "
             f"({pos_pct}% positivos, {round(len(neu) / total * 100)}% neutros e {neg_pct}% negativos)."
         ]
         breakdown_bits: list[str] = []
@@ -112,11 +154,11 @@ def _build_deterministic_explanation(
         if posts_stars is not None:
             breakdown_bits.append(f"publicações em redes em {posts_stars:.1f}★")
         if comments_stars is not None:
-            breakdown_bits.append(f"comentários e avaliações de usuários em {comments_stars:.1f}★")
+            breakdown_bits.append(f"comentários nas redes em {comments_stars:.1f}★")
         if breakdown_bits:
             parts.append("Composição da nota: " + ", ".join(breakdown_bits) + ".")
         if source_scope == "all" and store_stars is not None:
-            parts.append(f"Na Loja Pública (/avaliar), a média direta dos usuários é {store_stars:.1f}★.")
+            parts.append(f"Na visão de Lojas, a média direta é {store_stars:.1f}★.")
 
     pos_drivers: list[str] = []
     for m in sorted(pos, key=lambda x: x.sentiment_score, reverse=True)[:3]:
@@ -209,15 +251,18 @@ async def _rate_single_system(
     days: int | None = None,
     use_ai: bool = True,
     refresh: bool = False,
+    external_ref: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     total = len(mentions)
     latest_id = max((m.id for m in mentions), default=0)
-    cache_key = (system.id, source_scope, total, latest_id, days, use_ai)
+    has_official_apps = system_has_official_app_stores(system)
+    ext_sig = (external_ref.get("total", 0), external_ref.get("stars", 0.0)) if external_ref else (0, 0.0)
+    cache_key = (system.id, source_scope, total, latest_id, days, use_ai, has_official_apps, ext_sig)
 
     if not refresh and cache_key in _STAR_RATING_CACHE:
         return _STAR_RATING_CACHE[cache_key]
 
-    # 1. Compute exact 1..5 star distribution & channel averages (Notícias vs Posts vs Comentários/Reviews vs Loja)
+    # 1. Compute exact 1..5 star distribution & channel averages (Notícias vs Posts vs Comentários das Redes vs Loja)
     star_counts = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
     news_star_vals: list[int] = []
     social_star_vals: list[int] = []
@@ -250,7 +295,7 @@ async def _rate_single_system(
             news_star_vals.append(s_val)
         else:
             social_star_vals.append(s_val)
-            if m.content_type == "comment" or m.platform == "app_store":
+            if m.content_type == "comment":
                 comments_star_vals.append(s_val)
             else:
                 posts_star_vals.append(s_val)
@@ -272,11 +317,13 @@ async def _rate_single_system(
     comments_stars = round(sum(comments_star_vals) / len(comments_star_vals), 1) if comments_star_vals else None
     opinion_stars = round(sum(opinion_star_vals) / len(opinion_star_vals), 1) if opinion_star_vals else None
     store_stars = round(sum(store_star_vals) / len(store_star_vals), 1) if store_star_vals else None
+    written_reviews_stars = math_stars if (source_scope == "store" and total > 0) else None
 
-    # Fetch official aggregate store rating (Google Play / App Store) ONLY for external scope when URLs exist
+    # Fetch official aggregate store rating (Google Play / App Store) STRICTLY for the Store view!
+    # External (Redes Sociais & Imprensa) stays 100% isolated from store scores and store comments.
     official_meta = (
         await fetch_official_store_ratings(system, refresh=refresh)
-        if source_scope == "external"
+        if (source_scope == "store" and has_official_apps)
         else {
             "official_store_stars": None,
             "official_store_ratings_count": 0,
@@ -287,8 +334,12 @@ async def _rate_single_system(
         }
     )
 
-    # Default deterministic explanation
-    stars = math_stars
+    # Default headline stars: in Store view for official apps, headline score IS the official Google Play / App Store rating
+    if source_scope == "store" and has_official_apps and official_meta["official_store_stars"] is not None:
+        stars = official_meta["official_store_stars"]
+    else:
+        stars = math_stars
+
     rating_reason, positive_summary, negative_summary, pos_drivers, neg_drivers = _build_deterministic_explanation(
         system.name,
         stars,
@@ -299,20 +350,33 @@ async def _rate_single_system(
         comments_stars=comments_stars,
         store_stars=store_stars,
         source_scope=source_scope,
+        has_official_app_stores=has_official_apps,
+        official_store_stars=official_meta["official_store_stars"],
+        official_store_ratings_count=official_meta["official_store_ratings_count"],
+        written_reviews_stars=written_reviews_stars,
     )
-    official_store_gap, official_store_gap_reason = _build_official_store_gap_reason(
-        system.name,
-        stars,
-        total,
-        pos_count,
-        neu_count,
-        neg_count,
-        opinion_stars,
-        comments_stars,
-        official_meta["official_store_stars"],
-        official_meta["official_store_ratings_count"],
-    )
-    analyzed_by = "nota_direta_loja" if source_scope == "store" else "sentimento_calculado"
+
+    # Explain gap between Redes Sociais & Imprensa (external_ref) and Lojas Oficiais (Google Play / App Store)
+    official_store_gap: float | None = None
+    official_store_gap_reason = ""
+    if source_scope == "store" and has_official_apps and official_meta["official_store_stars"] is not None and external_ref and external_ref.get("total", 0) > 0:
+        official_store_gap, official_store_gap_reason = _build_official_store_gap_reason(
+            system.name,
+            float(external_ref["stars"]),
+            int(external_ref["total"]),
+            int(external_ref["pos_count"]),
+            int(external_ref["neu_count"]),
+            int(external_ref["neg_count"]),
+            external_ref.get("opinion_stars"),
+            external_ref.get("comments_stars"),
+            official_meta["official_store_stars"],
+            official_meta["official_store_ratings_count"],
+        )
+
+    if source_scope == "store":
+        analyzed_by = "lojas_oficiais" if (has_official_apps and official_meta["official_store_stars"] is not None) else "nota_direta_loja"
+    else:
+        analyzed_by = "sentimento_calculado"
 
     # 2. Gemini AI Synthesis (gives calibrated 1.0..5.0 rating + clear explanation of WHY)
     api_key = runtime_config.get("gemini_api_key", "")
@@ -326,9 +390,17 @@ async def _rate_single_system(
 
         sample_payload = [
             {
-                "tipo": "avaliação da loja" if is_store_mention(m) else ("avaliação loja de apps" if m.platform == "app_store" else ("comentário" if m.content_type == "comment" else ("notícia" if m.platform == "news" else "post"))),
+                "tipo": (
+                    "avaliação loja de apps"
+                    if (m.source_connector == "app_stores" or m.platform == "app_store")
+                    else (
+                        "avaliação loja /avaliar"
+                        if is_store_mention(m)
+                        else ("comentário" if m.content_type == "comment" else ("notícia" if m.platform == "news" else "post"))
+                    )
+                ),
                 "plataforma": m.platform,
-                "estrelas_usuario": review_stars_by_mention_id.get(m.id) if is_store_mention(m) else extract_explicit_store_stars(m.title or "", m.content or ""),
+                "estrelas_usuario": review_stars_by_mention_id.get(m.id) if (m.id in review_stars_by_mention_id) else extract_explicit_store_stars(m.title or "", m.content or ""),
                 "sentimento": m.sentiment,
                 "score": m.sentiment_score,
                 "autor": m.author[:40],
@@ -338,47 +410,59 @@ async def _rate_single_system(
             for m in sample
         ]
 
-        if source_scope == "store":
+        if source_scope == "store" and has_official_apps:
+            audience_header = (
+                f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE as avaliações oficiais nas Lojas de Aplicativos (Google Play Store / Apple App Store) do app "{system.name}". '
+                f"Preserve a nota oficial acumulada da loja ({stars:.1f}★) e explique claramente o que os usuários elogiam e criticam nos comentários escritos recentes."
+            )
+        elif source_scope == "store":
             audience_header = (
                 f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE as avaliações diretas enviadas por usuários autenticados na Loja Pública (/avaliar) do sistema "{system.name}". '
                 f"Mantenha a nota fiel à média matemática exata dada pelos cidadãos ({math_stars:.1f}★) e explique claramente o PORQUÊ dessa nota."
             )
         else:
             audience_header = (
-                f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE a percepção pública externa (notícias, imprensa, publicações em redes sociais, comentários públicos e avaliações em lojas de apps) sobre "{system.name}", '
-                f"SEM considerar avaliações da nossa loja interna (/avaliar)."
+                f'ESCOPO METODOLÓGICO: Avalie EXCLUSIVAMENTE a percepção pública nas Redes Sociais e Imprensa (notícias, portais, posts e comentários em Instagram, Facebook, YouTube, X, Reddit) sobre "{system.name}", '
+                f"SEM qualquer influência de comentários das lojas (/avaliar, Google Play ou Apple App Store)."
             )
+
+        ext_ref_line = (
+            f"{external_ref['stars']:.1f}★ ({external_ref['total']} registros: {external_ref['pos_count']} positivos, {external_ref['neu_count']} neutros, {external_ref['neg_count']} negativos)"
+            if (external_ref and external_ref.get("total", 0) > 0)
+            else "sem referência externa"
+        )
 
         prompt = f"""Você é um avaliador sênior de reputação de aplicativos e sistemas públicos (estilo Google Play Store / Apple App Store).
 {audience_header}
 
 RESUMO NUMÉRICO DOS DADOS REAIS:
-- Total de itens analisados: {total} ({pos_count} positivos, {neu_count} neutros, {neg_count} negativos)
-- Média matemática das estrelas: {math_stars:.1f}★ (distribuição: 5★={star_counts[5]}, 4★={star_counts[4]}, 3★={star_counts[3]}, 2★={star_counts[2]}, 1★={star_counts[1]})
+- Total de itens analisados neste escopo: {total} ({pos_count} positivos, {neu_count} neutros, {neg_count} negativos)
+- Nota consolidada deste escopo: {stars:.1f}★ (média dos textos analisados: {math_stars:.1f}★ | distribuição: 5★={star_counts[5]}, 4★={star_counts[4]}, 3★={star_counts[3]}, 2★={star_counts[2]}, 1★={star_counts[1]})
 - Média em notícias/imprensa: {f"{news_stars:.1f}★ ({len(news_star_vals)} itens)" if news_stars is not None else "sem notícias"}
 - Média em publicações de redes sociais: {f"{posts_stars:.1f}★ ({len(posts_star_vals)} posts)" if posts_stars is not None else "sem posts"}
-- Média em comentários & reviews de usuários (IG/FB/YT/Google Play/App Store): {f"{comments_stars:.1f}★ ({len(comments_star_vals)} comentários)" if comments_stars is not None else "sem comentários"}
+- Média em comentários das redes sociais (IG/FB/YT/X/Reddit): {f"{comments_stars:.1f}★ ({len(comments_star_vals)} comentários)" if comments_stars is not None else "sem comentários"}
 - Nota apenas considerando opiniões (excluindo neutros/tutoriais): {f"{opinion_stars:.1f}★ ({len(opinion_star_vals)} itens polarizados)" if opinion_stars is not None else "sem opiniões polarizadas"}
-- Nota OFICIAL acumulada nas lojas (Google Play/App Store): {f"{official_meta['official_store_stars']:.1f}★ ({official_meta['official_store_ratings_count']} avaliações totais na loja)" if official_meta['official_store_stars'] is not None else "não aplicável (sistema sem loja vinculada)"}
-- Média direta na Loja Pública (/avaliar): {f"{store_stars:.1f}★ ({len(store_star_vals)} avaliações)" if store_stars is not None else "não aplicável"}
+- Nota OFICIAL acumulada nas lojas (Google Play/App Store): {f"{official_meta['official_store_stars']:.1f}★ ({official_meta['official_store_ratings_count']} avaliações totais na loja)" if official_meta['official_store_stars'] is not None else "não aplicável"}
+- Referência externa em Redes Sociais & Imprensa (para explicar diferença vs loja): {ext_ref_line}
+- Média direta dos comentários coletados na visão de Loja: {f"{store_stars:.1f}★ ({len(store_star_vals)} avaliações)" if store_stars is not None else "não aplicável"}
 
 AMOSTRA DOS RELATOS REAIS:
 {json.dumps(sample_payload, ensure_ascii=False)}
 
 REGRAS OBRIGATÓRIAS:
-- Dê uma nota coerente entre 1.0 e 5.0 (1 casa decimal). Se for escopo da Loja Pública, preserve exatamente {math_stars:.1f}.
-- Em "rating_reason", escreva 3 frases diretas e cristalinas em português explicando EXATAMENTE O PORQUÊ DESSA NOTA: mostre o contraste entre notícias/posts e os comentários reais dos usuários (quando houver) e cite os temas concretos (ex.: elogios à praticidade/IA vs. queixas de login/travamentos/instabilidade).
-- Se houver Nota OFICIAL acumulada nas lojas (Google Play/App Store), preencha "official_store_gap_reason" explicando em 2 a 3 frases objetivas POR QUE existe diferença entre a nota das redes/mídia e a nota oficial da loja (citando peso de matérias neutras/informativas, viés de reclamação em comentários recentes com texto vs. milhares de cliques 5★ sem texto na loja, e os problemas concretos citados). Caso contrário retorne "".
+- Dê uma nota coerente entre 1.0 e 5.0 (1 casa decimal). Se for escopo de Loja (store), preserve exatamente {stars:.1f}.
+- Em "rating_reason", escreva 3 frases diretas e cristalinas em português explicando EXATAMENTE O PORQUÊ DESSA NOTA: cite os temas concretos encontrados nos relatos (ex.: elogios à praticidade/boletim vs. queixas de login/travamentos/instabilidade).
+- Se houver Nota OFICIAL acumulada nas lojas E referência externa em Redes Sociais & Imprensa, preencha "official_store_gap_reason" explicando em 2 a 3 frases objetivas POR QUE existe diferença entre a nota das lojas oficiais e a percepção nas redes/mídia (peso de notícias neutras/informativas, viés de reclamação em redes sociais vs. milhares de cliques 5★ sem texto na loja). Caso contrário retorne "".
 - Liste de 1 a 3 "positive_drivers" (fatos concretos que elevaram a nota) e de 0 a 3 "negative_drivers" (críticas reais que puxaram a nota para baixo; se não houver críticas reais, retorne []).
 
 Retorne EXCLUSIVAMENTE um JSON válido:
 {{
-  "stars": {math_stars:.1f},
+  "stars": {stars:.1f},
   "rating_label": "Muito Bom",
   "rating_reason": "Explicação clara de 2 a 3 frases dizendo exatamente por que o projeto recebeu essa nota.",
-  "positive_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem notícias/comentários positivos (ou diga que não há positivos ainda).",
-  "negative_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem notícias/comentários negativos (ou diga que não há negativos registrados).",
-  "official_store_gap_reason": "Explicação de 2 a 3 frases sobre por que a nota nas redes/mídia difere (ou alinha) da nota oficial da Google Play/App Store, ou vazio se não houver loja.",
+  "positive_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem relatos positivos (ou diga que não há positivos ainda).",
+  "negative_summary": "Resumo direto de 1 a 2 frases explicando POR QUE existem relatos negativos (ou diga que não há negativos registrados).",
+  "official_store_gap_reason": "Explicação de 2 a 3 frases sobre por que a nota oficial das lojas difere (ou alinha) da percepção nas redes/mídia, ou vazio se não aplicável.",
   "positive_drivers": ["Ponto positivo concreto 1", "Ponto positivo concreto 2"],
   "negative_drivers": ["Ponto negativo/crítica real 1"]
 }}
@@ -394,7 +478,8 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         parsed = extract_json_payload(output_text) if output_text else None
         if not error and isinstance(parsed, dict) and parsed.get("rating_reason"):
             if source_scope == "store":
-                stars = math_stars
+                # Keep exact official store rating (for mobile apps) or exact citizen average (for /avaliar web systems)
+                stars = official_meta["official_store_stars"] if (has_official_apps and official_meta["official_store_stars"] is not None) else math_stars
             else:
                 try:
                     ai_stars = float(parsed.get("stars", math_stars))
@@ -409,19 +494,7 @@ Retorne EXCLUSIVAMENTE um JSON válido:
                 positive_summary = str(parsed.get("positive_summary")).strip()[:360]
             if parsed.get("negative_summary"):
                 negative_summary = str(parsed.get("negative_summary")).strip()[:360]
-            official_store_gap, official_store_gap_reason = _build_official_store_gap_reason(
-                system.name,
-                stars,
-                total,
-                pos_count,
-                neu_count,
-                neg_count,
-                opinion_stars,
-                comments_stars,
-                official_meta["official_store_stars"],
-                official_meta["official_store_ratings_count"],
-            )
-            if official_meta["official_store_stars"] is not None and parsed.get("official_store_gap_reason"):
+            if source_scope == "store" and official_meta["official_store_stars"] is not None and external_ref and external_ref.get("total", 0) > 0 and parsed.get("official_store_gap_reason"):
                 official_store_gap_reason = str(parsed.get("official_store_gap_reason")).strip()[:650]
             raw_pos = parsed.get("positive_drivers")
             raw_neg = parsed.get("negative_drivers")
@@ -431,6 +504,7 @@ Retorne EXCLUSIVAMENTE um JSON válido:
                 neg_drivers = [str(x).strip()[:200] for x in raw_neg if str(x).strip()][:3]
             analyzed_by = model
 
+    effective_total = max(total, official_meta["official_store_ratings_count"]) if (source_scope == "store" and has_official_apps) else total
     result = {
         "source_scope": source_scope,
         "system_id": system.id,
@@ -438,7 +512,7 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         "access_scope": getattr(system, "access_scope", "externo") or "externo",
         "citizen_area": system.citizen_area,
         "stars": stars,
-        "rating_label": _label_from_stars(stars, total),
+        "rating_label": _label_from_stars(stars, effective_total),
         "total_mentions": total,
         "positive_count": pos_count,
         "neutral_count": neu_count,
@@ -455,6 +529,8 @@ Retorne EXCLUSIVAMENTE um JSON válido:
         "opinion_count": len(opinion_star_vals),
         "store_stars": store_stars,
         "store_count": len(store_star_vals),
+        "has_official_app_stores": has_official_apps,
+        "written_reviews_stars": written_reviews_stars,
         "official_store_stars": official_meta["official_store_stars"],
         "official_store_ratings_count": official_meta["official_store_ratings_count"],
         "google_play_stars": official_meta["google_play_stars"],
@@ -475,6 +551,38 @@ Retorne EXCLUSIVAMENTE um JSON válido:
 
     _STAR_RATING_CACHE[cache_key] = result
     return result
+
+
+def _summarize_external_ref(mentions: list[Mention]) -> dict[str, Any]:
+    """Compute lightweight external (Redes Sociais & Imprensa) star summary for gap comparison on Store view."""
+    if not mentions:
+        return {"total": 0, "stars": 0.0, "pos_count": 0, "neu_count": 0, "neg_count": 0, "opinion_stars": None, "comments_stars": None}
+    vals: list[int] = []
+    opinion_vals: list[int] = []
+    comment_vals: list[int] = []
+    pos_c = neu_c = neg_c = 0
+    for m in mentions:
+        sv = _mention_to_star_int(m)
+        vals.append(sv)
+        if m.sentiment == "positivo":
+            pos_c += 1
+            opinion_vals.append(sv)
+        elif m.sentiment == "negativo":
+            neg_c += 1
+            opinion_vals.append(sv)
+        else:
+            neu_c += 1
+        if m.content_type == "comment":
+            comment_vals.append(sv)
+    return {
+        "total": len(vals),
+        "stars": round(sum(vals) / len(vals), 1),
+        "pos_count": pos_c,
+        "neu_count": neu_c,
+        "neg_count": neg_c,
+        "opinion_stars": round(sum(opinion_vals) / len(opinion_vals), 1) if opinion_vals else None,
+        "comments_stars": round(sum(comment_vals) / len(comment_vals), 1) if comment_vals else None,
+    }
 
 
 async def build_project_star_ratings(
@@ -505,10 +613,17 @@ async def build_project_star_ratings(
 
     tasks = []
     for sys_obj in systems:
-        m_rows = db.query(Mention).filter(Mention.system_id == sys_obj.id).all()
-        m_rows = filter_mentions_by_scope(m_rows, scope)
+        all_rows = db.query(Mention).filter(Mention.system_id == sys_obj.id).all()
         if cutoff is not None:
-            m_rows = [m for m in m_rows if mention_timestamp(m) >= cutoff]
+            all_rows = [m for m in all_rows if mention_timestamp(m) >= cutoff]
+        m_rows = filter_mentions_by_scope(all_rows, scope)
+
+        external_ref = None
+        if scope == "store" and system_has_official_app_stores(sys_obj):
+            # Official mobile apps show Google Play / Apple App Store reviews exclusively (never /avaliar duplicates)
+            m_rows = [m for m in m_rows if m.source_connector == "app_stores" or m.platform == "app_store"]
+            external_ref = _summarize_external_ref(filter_mentions_by_scope(all_rows, "external"))
+
         tasks.append(
             _rate_single_system(
                 sys_obj,
@@ -519,9 +634,18 @@ async def build_project_star_ratings(
                 days=days,
                 use_ai=use_ai,
                 refresh=refresh,
+                external_ref=external_ref,
             )
         )
 
     ratings = await asyncio.gather(*tasks)
-    ratings.sort(key=lambda r: (r["total_mentions"] > 0, r["stars"], r["total_mentions"]), reverse=True)
+    ratings.sort(
+        key=lambda r: (
+            r["total_mentions"] > 0 or r["official_store_stars"] is not None,
+            r["stars"],
+            r["official_store_ratings_count"],
+            r["total_mentions"],
+        ),
+        reverse=True,
+    )
     return ratings

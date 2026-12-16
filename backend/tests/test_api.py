@@ -1106,6 +1106,172 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
     assert "4.0★" in reason
 
 
+def test_official_app_store_isolation_and_public_store_review_block(client: TestClient, monkeypatch):
+    from datetime import datetime, timezone
+    import app.routers.public_store as pub_mod
+    import app.services.star_rating as sr_mod
+    from app.database import SessionLocal
+    from app.models import Mention
+
+    # Clear APP_PASSWORD if left over and mock official store aggregate score (4.5★)
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+
+    async def fake_official_meta(system, refresh=False):
+        return {
+            "official_store_stars": 4.5,
+            "official_store_ratings_count": 12500,
+            "google_play_stars": 4.5,
+            "google_play_ratings_count": 10000,
+            "apple_store_stars": 4.6,
+            "apple_store_ratings_count": 2500,
+        }
+
+    monkeypatch.setattr(sr_mod, "fetch_official_store_ratings", fake_official_meta)
+    monkeypatch.setattr(pub_mod, "fetch_official_store_ratings", fake_official_meta)
+
+    # 1. Create a mobile app system with Google Play & Apple App Store links
+    gp_url = "https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola&hl=pt_BR"
+    ap_url = "https://apps.apple.com/br/app/minha-escola-mg/id1481234567"
+    created = client.post(
+        "/api/systems",
+        json={
+            "name": "Minha Escola MG Mobile Test",
+            "description": "App oficial para acompanhamento escolar.",
+            "access_scope": "externo",
+            "google_play_url": gp_url,
+            "apple_store_url": ap_url,
+            "citizen_area": "Educação",
+        },
+    )
+    assert created.status_code == 201
+    app_sys = created.json()
+    sys_id = app_sys["id"]
+
+    # 2. Seed 2 external items (news neutral + Instagram negative) + 1 Google Play 5★ review
+    db = SessionLocal()
+    try:
+        now = datetime.now(timezone.utc)
+        db.add_all([
+            Mention(
+                system_id=sys_id,
+                content_hash=f"test-news-{sys_id}",
+                source_connector="google_news",
+                platform="news",
+                content_type="mention",
+                title="Tutorial de uso do Minha Escola MG Mobile Test",
+                content="Saiba como consultar o boletim escolar pelo aplicativo.",
+                url="https://agenciaminas.mg.gov.br/noticia/minha-escola-tutorial",
+                author="Agência Minas",
+                published_at=now,
+                sentiment="neutro",
+                sentiment_score=0.0,
+                confidence=0.9,
+                summary="Tutorial informativo sobre o app.",
+                sentiment_reason="Matéria meramente informativa.",
+            ),
+            Mention(
+                system_id=sys_id,
+                content_hash=f"test-ig-{sys_id}",
+                source_connector="apify_social",
+                platform="instagram",
+                content_type="comment",
+                title="Comentário no Instagram",
+                content="Não consigo entrar no aplicativo hoje, dá erro de login!",
+                url="https://www.instagram.com/p/test-minha-escola/c/1",
+                author="@responsavel_mg",
+                published_at=now,
+                sentiment="negativo",
+                sentiment_score=-0.75,
+                confidence=0.95,
+                summary="Reclamação de erro no login.",
+                sentiment_reason="Usuário relata falha de login.",
+            ),
+            Mention(
+                system_id=sys_id,
+                content_hash=f"test-play-{sys_id}",
+                source_connector="app_stores",
+                platform="app_store",
+                content_type="comment",
+                title="Avaliação 5★ na Google Play — Minha Escola MG Mobile Test",
+                content="[Nota Google Play: 5/5★] Aplicativo excelente para acompanhar as notas!",
+                url=gp_url,
+                author="Ana Paula (Google Play)",
+                published_at=now,
+                sentiment="positivo",
+                sentiment_score=1.0,
+                confidence=0.98,
+                summary="Elogio 5★ na Google Play.",
+                sentiment_reason="Avaliação máxima na loja oficial.",
+            ),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    # 3. External scope (Redes Sociais & Imprensa) MUST NOT contain app_stores and MUST NOT be inflated by the 5★ store review!
+    ext_mentions = client.get(f"/api/sentiment/mentions?system_id={sys_id}&source_scope=external").json()
+    assert len(ext_mentions) == 2
+    assert all(m["source_connector"] != "app_stores" and m["platform"] != "app_store" for m in ext_mentions)
+
+    ext_ov = client.get(f"/api/sentiment/overview?system_id={sys_id}&source_scope=external").json()
+    assert ext_ov["total_mentions"] == 2
+    assert ext_ov["positive_count"] == 0
+    assert ext_ov["negative_count"] == 1
+
+    ext_stars = client.get(f"/api/sentiment/star-ratings?system_id={sys_id}&source_scope=external&use_ai=false").json()
+    assert len(ext_stars) == 1
+    assert ext_stars[0]["total_mentions"] == 2
+    assert ext_stars[0]["official_store_stars"] is None
+    assert ext_stars[0]["stars"] <= 2.5
+
+    # 4. Store scope MUST carry the official 4.5★ store rating + the collected Google Play review + gap explanation!
+    store_mentions = client.get(f"/api/sentiment/mentions?system_id={sys_id}&source_scope=store").json()
+    assert len(store_mentions) == 1
+    assert store_mentions[0]["source_connector"] == "app_stores"
+
+    store_stars = client.get(f"/api/sentiment/star-ratings?system_id={sys_id}&source_scope=store&use_ai=false").json()
+    assert len(store_stars) == 1
+    assert store_stars[0]["has_official_app_stores"] is True
+    assert store_stars[0]["stars"] == 4.5
+    assert store_stars[0]["official_store_stars"] == 4.5
+    assert store_stars[0]["official_store_ratings_count"] == 12500
+    assert store_stars[0]["written_reviews_stars"] == 5.0
+    assert store_stars[0]["official_store_gap"] is not None
+    assert store_stars[0]["official_store_gap_reason"]
+
+    # 5. Public store (/avaliar) displays official 4.5★ & Play reviews read-only AND BLOCKS comment submission (403)!
+    pub_detail = client.get(f"/api/public/systems/{app_sys['slug']}").json()
+    assert pub_detail["has_official_app_stores"] is True
+    assert pub_detail["can_review"] is False
+    assert pub_detail["locked"] is False
+    assert pub_detail["stars"] == 4.5
+    assert pub_detail["total_evaluations"] == 12500
+    assert pub_detail["google_play_url"] == gp_url
+    assert pub_detail["apple_store_url"] == ap_url
+    assert len(pub_detail["reviews"]) == 1
+    assert pub_detail["reviews"][0]["author_provider"] == "google_play"
+    assert pub_detail["reviews"][0]["stars"] == 5
+
+    # Register a citizen and verify POST /reviews returns 403 Forbidden for mobile apps
+    reg = client.post(
+        "/api/public/auth/register",
+        json={"name": "Pedro Teste", "email": "pedro.mobile.block@example.com", "password": "password123"},
+    )
+    assert reg.status_code == 201
+    cit_headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+    blocked = client.post(
+        f"/api/public/systems/{sys_id}/reviews",
+        json={"stars": 5, "category": "elogio", "comment": "Tentativa de comentar app oficial no /avaliar."},
+        headers=cit_headers,
+    )
+    assert blocked.status_code == 403
+    assert "lojas oficiais" in blocked.json()["detail"].lower()
+
+    # Cleanup
+    assert client.delete(f"/api/systems/{sys_id}").status_code == 204
+
+
+
 
 
 

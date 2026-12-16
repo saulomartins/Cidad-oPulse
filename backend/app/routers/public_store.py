@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any
@@ -13,13 +14,19 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.config import env_settings, get_runtime_config
+from app.connectors.app_stores import (
+    fetch_official_store_ratings,
+    get_official_store_urls,
+    system_has_official_app_stores,
+)
 from app.database import get_db
 from app.models import AppSetting, CitizenReview, CitizenUser, Mention, MonitoredSystem
-from app.services.sentiment import analyze_mentions_batch
-from app.services.star_rating import _STAR_RATING_CACHE, _label_from_stars
+from app.services.sentiment import analyze_mentions_batch, extract_explicit_store_stars
+from app.services.star_rating import _STAR_RATING_CACHE, _label_from_stars, _mention_to_star_int
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +55,16 @@ def _is_segid_user(user: CitizenUser | None) -> bool:
 
 def _can_review_system(user: CitizenUser | None, sys_obj: MonitoredSystem) -> tuple[bool, str]:
     """Enforce strict store access rules:
+    - Mobile app systems with official Google Play / Apple App Store links -> reviews disabled on /avaliar (redirect to official stores)
     - 'interno' systems (uso interno do órgão) -> ONLY users logged in via SEG.ID
     - 'externo' systems (uso externo / cidadão) -> users logged in via Google (Gmail), Apple or Conta Cadastrada
     """
+    if system_has_official_app_stores(sys_obj):
+        return (
+            False,
+            "Este projeto já possui aplicativo oficial na Google Play / Apple App Store. Para evitar duplicidade, deixe sua avaliação diretamente nas lojas oficiais.",
+        )
+
     scope = (getattr(sys_obj, "access_scope", "externo") or "externo").lower()
     if scope == "interno":
         if _is_segid_user(user):
@@ -172,20 +186,140 @@ def _serialize_review(rev: CitizenReview, current_user_id: int | None = None) ->
     }
 
 
-def _compute_public_system_stats(
+def _serialize_app_store_mention_as_review(m: Mention) -> dict[str, Any]:
+    """Serialize a collected Google Play / Apple App Store mention as a read-only storefront review item."""
+    author_raw = (m.author or "Usuário da Loja").strip()
+    low_url = (m.url or "").lower()
+    low_author = author_raw.lower()
+    if "play.google.com" in low_url or "google play" in low_author:
+        provider = "google_play"
+        author_name = re.sub(r"\s*\(Google Play\)\s*$", "", author_raw, flags=re.IGNORECASE).strip() or "Usuário Google Play"
+    else:
+        provider = "apple_store"
+        author_name = re.sub(r"\s*\(App Store\)\s*$", "", author_raw, flags=re.IGNORECASE).strip() or "Usuário App Store"
+
+    stars = extract_explicit_store_stars(m.title or "", m.content or "")
+    if stars is None:
+        stars = _mention_to_star_int(m)
+
+    # Strip the internal "[Nota Google Play: 5/5★] " prefix for cleaner display on /avaliar
+    clean_comment = re.sub(r"^\[Nota\s+[^\]]+\]\s*", "", (m.content or m.title or "").strip()).strip()
+    dt = m.published_at or m.collected_at
+    return {
+        "id": -int(m.id),
+        "system_id": m.system_id,
+        "author_name": author_name,
+        "author_provider": provider,
+        "stars": int(stars),
+        "category": "loja_oficial",
+        "comment": clean_comment,
+        "sentiment": m.sentiment,
+        "sentiment_reason": m.sentiment_reason or "",
+        "admin_reply": "",
+        "admin_reply_author": "",
+        "admin_replied_at": None,
+        "is_mine": False,
+        "created_at": dt.isoformat() if dt else None,
+        "updated_at": dt.isoformat() if dt else None,
+    }
+
+
+async def _compute_public_system_stats(
     db: Session,
     sys_obj: MonitoredSystem,
     current_user: CitizenUser | None = None,
 ) -> dict[str, Any]:
-    """Compute public storefront star average & 5..1 distribution PURELY from direct CitizenReview entries.
-
-    Kept strictly separated from external social media / press mentions to prevent cross-contamination
-    between active storefront users and organic external public perception.
+    """Compute public storefront star average & 5..1 distribution:
+    - For mobile app systems with official Google Play / Apple App Store URLs: displays the official store rating & collected app store reviews (read-only; commenting disabled on /avaliar).
+    - For web-only systems (no official mobile app): displays direct CitizenReview entries from /avaliar.
+    Strictly isolated from external social media / press mentions.
     """
     access_scope = (getattr(sys_obj, "access_scope", "externo") or "externo").lower()
+    has_official_apps = system_has_official_app_stores(sys_obj)
+    gp_url, ap_url = get_official_store_urls(sys_obj)
     is_segid = _is_segid_user(current_user)
-    locked = (access_scope == "interno" and not is_segid) or (access_scope == "externo" and is_segid)
+    locked = (not has_official_apps) and ((access_scope == "interno" and not is_segid) or (access_scope == "externo" and is_segid))
     can_review, lock_reason = _can_review_system(current_user, sys_obj)
+
+    try:
+        urls = json.loads(sys_obj.urls_json or "[]")
+    except json.JSONDecodeError:
+        urls = []
+
+    if has_official_apps:
+        official_meta = await fetch_official_store_ratings(sys_obj)
+        app_mentions = (
+            db.query(Mention)
+            .filter(
+                Mention.system_id == sys_obj.id,
+                or_(Mention.source_connector == "app_stores", Mention.platform == "app_store"),
+            )
+            .order_by(Mention.published_at.desc(), Mention.collected_at.desc())
+            .all()
+        )
+        star_counts = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
+        star_vals: list[int] = []
+        for m in app_mentions:
+            st = extract_explicit_store_stars(m.title or "", m.content or "")
+            if st is None:
+                st = _mention_to_star_int(m)
+            st = max(1, min(5, int(st)))
+            star_counts[st] += 1
+            star_vals.append(st)
+
+        written_total = len(star_vals)
+        written_avg = round(sum(star_vals) / written_total, 1) if written_total else 0.0
+        headline_stars = (
+            official_meta["official_store_stars"]
+            if official_meta["official_store_stars"] is not None
+            else written_avg
+        )
+        total_evals = (
+            official_meta["official_store_ratings_count"]
+            if official_meta["official_store_ratings_count"] > 0
+            else written_total
+        )
+        distribution = [
+            {
+                "stars": st,
+                "count": star_counts[st],
+                "pct": round(star_counts[st] / written_total * 100, 1) if written_total else 0.0,
+            }
+            for st in (5, 4, 3, 2, 1)
+        ]
+
+        return {
+            "id": sys_obj.id,
+            "name": sys_obj.name,
+            "slug": sys_obj.slug,
+            "description": sys_obj.description,
+            "access_scope": access_scope,
+            "has_official_app_stores": True,
+            "google_play_url": gp_url,
+            "apple_store_url": ap_url,
+            "official_store_stars": official_meta["official_store_stars"],
+            "official_store_ratings_count": official_meta["official_store_ratings_count"],
+            "google_play_stars": official_meta["google_play_stars"],
+            "google_play_ratings_count": official_meta["google_play_ratings_count"],
+            "apple_store_stars": official_meta["apple_store_stars"],
+            "apple_store_ratings_count": official_meta["apple_store_ratings_count"],
+            "locked": False,
+            "can_review": False,
+            "lock_reason": lock_reason,
+            "citizen_area": sys_obj.citizen_area,
+            "organization_type": sys_obj.organization_type,
+            "state_uf": sys_obj.state_uf,
+            "municipality": sys_obj.municipality,
+            "stage": sys_obj.stage,
+            "uses_ai": sys_obj.uses_ai,
+            "urls": urls[:4],
+            "stars": headline_stars,
+            "rating_label": _label_from_stars(headline_stars, total_evals),
+            "total_evaluations": total_evals,
+            "citizen_reviews_count": written_total,
+            "citizen_avg_stars": written_avg if written_total else None,
+            "star_distribution": distribution,
+        }
 
     reviews = (
         db.query(CitizenReview)
@@ -212,17 +346,21 @@ def _compute_public_system_stats(
         for st in (5, 4, 3, 2, 1)
     ]
 
-    try:
-        urls = json.loads(sys_obj.urls_json or "[]")
-    except json.JSONDecodeError:
-        urls = []
-
     return {
         "id": sys_obj.id,
         "name": sys_obj.name,
         "slug": sys_obj.slug,
         "description": sys_obj.description,
         "access_scope": access_scope,
+        "has_official_app_stores": False,
+        "google_play_url": "",
+        "apple_store_url": "",
+        "official_store_stars": None,
+        "official_store_ratings_count": 0,
+        "google_play_stars": None,
+        "google_play_ratings_count": 0,
+        "apple_store_stars": None,
+        "apple_store_ratings_count": 0,
         "locked": locked,
         "can_review": can_review,
         "lock_reason": lock_reason if locked else "",
@@ -513,7 +651,7 @@ def get_citizen_me(request: Request, db: Session = Depends(get_db)):
 # Public Storefront Catalog & Citizen Review Submission
 # ============================================================
 @router.get("/systems")
-def list_public_systems(request: Request, db: Session = Depends(get_db)):
+async def list_public_systems(request: Request, db: Session = Depends(get_db)):
     current_user = _get_current_citizen(request, db)
     systems = (
         db.query(MonitoredSystem)
@@ -521,11 +659,14 @@ def list_public_systems(request: Request, db: Session = Depends(get_db)):
         .order_by(MonitoredSystem.id.asc())
         .all()
     )
-    return [_compute_public_system_stats(db, s, current_user=current_user) for s in systems]
+    results = []
+    for s in systems:
+        results.append(await _compute_public_system_stats(db, s, current_user=current_user))
+    return results
 
 
 @router.get("/systems/{slug_or_id}")
-def get_public_system_detail(slug_or_id: str, request: Request, db: Session = Depends(get_db)):
+async def get_public_system_detail(slug_or_id: str, request: Request, db: Session = Depends(get_db)):
     sys_obj = None
     if slug_or_id.isdigit():
         sys_obj = (
@@ -545,7 +686,24 @@ def get_public_system_detail(slug_or_id: str, request: Request, db: Session = De
     current_user = _get_current_citizen(request, db)
     current_uid = current_user.id if current_user else None
 
-    data = _compute_public_system_stats(db, sys_obj, current_user=current_user)
+    data = await _compute_public_system_stats(db, sys_obj, current_user=current_user)
+
+    # Mobile app projects with official stores display their Google Play / Apple App Store reviews read-only
+    if data["has_official_app_stores"]:
+        app_mentions = (
+            db.query(Mention)
+            .filter(
+                Mention.system_id == sys_obj.id,
+                or_(Mention.source_connector == "app_stores", Mention.platform == "app_store"),
+            )
+            .order_by(Mention.published_at.desc(), Mention.collected_at.desc())
+            .limit(60)
+            .all()
+        )
+        data["reviews"] = [_serialize_app_store_mention_as_review(m) for m in app_mentions]
+        data["my_review"] = None
+        return data
+
     # Protect internal corporate reviews: hide reviews unless authenticated via SEG.ID!
     if data["access_scope"] == "interno" and not _is_segid_user(current_user):
         data["reviews"] = []
