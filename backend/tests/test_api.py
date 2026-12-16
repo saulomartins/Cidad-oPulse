@@ -988,6 +988,60 @@ def test_app_store_connector_youtube_parser_and_reanalyze_endpoint(client: TestC
     assert re_resp.status_code == 200
     assert "reanalyzed" in re_resp.json()
 
+    # 5. Regression guard: web-only system (SIMADE) MUST NEVER absorb Play/App Store reviews of another app
+    #    (even if that other app's description says "integrado ao SIMADE"!)
+    from app.services.relevance import evaluate_mention_quality, is_app_title_matching_system
+
+    simade = MonitoredSystem(
+        name="SIMADE",
+        description="Sistema Mineiro de Administração Escolar da SEE-MG",
+        state_uf="MG",
+        urls_json='["https://www.simadeweb.educacao.mg.gov.br/"]',
+        keywords_json='["SIMADE", "SEE-MG", "Educação MG"]',
+    )
+    ok_wrong1, _ = is_app_title_matching_system(
+        app_title="Minha Escola MG",
+        app_context="Governo de Minas Gerais. Aplicativo oficial integrado ao SIMADE para consulta escolar.",
+        app_url="https://play.google.com/store/apps/details?id=br.gov.mg.educacao.minhaescola",
+        system=simade,
+    )
+    assert ok_wrong1 is False
+
+    ok_wrong2, _ = evaluate_mention_quality(
+        source_connector="app_stores",
+        platform="app_store",
+        content_type="comment",
+        title="Avaliação 1★ na Google Play — Conexão Escola 3.0",
+        content="[Nota Google Play: 1/5★] App trava ao abrir o boletim do SIMADE.",
+        url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.conexaoescola",
+        system=simade,
+    )
+    assert ok_wrong2 is False
+
+    # Meanwhile, the real mobile app (Minha Escola MG) MUST match its own Play Store / App Store listing,
+    # while still rejecting apps from other states (e.g. Minha Escola SP)!
+    minha_escola = MonitoredSystem(
+        name="Minha Escola MG",
+        description="Aplicativo oficial da SEE-MG para alunos e responsáveis acompanharem boletim.",
+        state_uf="MG",
+        urls_json='["https://educacao.mg.gov.br/minha-escola-mg"]',
+    )
+    ok_right, _ = is_app_title_matching_system(
+        app_title="Minha Escola MG",
+        app_context="PRODEMGE - Governo do Estado de Minas Gerais",
+        app_url="https://play.google.com/store/apps/details?id=br.gov.mg.prodemge.minhaescola",
+        system=minha_escola,
+    )
+    assert ok_right is True
+
+    ok_other_state, _ = is_app_title_matching_system(
+        app_title="Minha Escola SP",
+        app_context="Secretaria da Educação do Estado de São Paulo",
+        app_url="https://play.google.com/store/apps/details?id=br.gov.sp.educacao.minhaescola",
+        system=minha_escola,
+    )
+    assert ok_other_state is False
+
 
 
 

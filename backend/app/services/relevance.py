@@ -560,6 +560,115 @@ def evaluate_comment_relevance(system, comment_text: str) -> tuple[bool, str]:
     return True, "OK"
 
 
+def is_app_title_matching_system(
+    app_title: str,
+    app_context: str,
+    app_url: str,
+    system,
+) -> tuple[bool, str]:
+    """
+    Strictly verify that a mobile app on Google Play / Apple App Store ACTUALLY IS the monitored system,
+    not merely another app whose description mentions integration with the system (e.g. SIMADE mentioned
+    inside Minha Escola MG's Play Store description!).
+    """
+    if system is None:
+        return False, "Sistema não informado."
+
+    # 1. If the exact Play Store package ID or Apple App ID is explicitly listed in system.urls_json -> trust it!
+    try:
+        raw_urls = json.loads(system.urls_json or "[]")
+    except json.JSONDecodeError:
+        raw_urls = []
+    low_url = (app_url or "").lower()
+    for u in raw_urls:
+        u_low = str(u).strip().lower()
+        if not u_low:
+            continue
+        if "play.google.com/store/apps/details" in u_low and "play.google.com/store/apps/details" in low_url:
+            m1 = re.search(r"[?&]id=([a-z0-9._-]+)", u_low)
+            m2 = re.search(r"[?&]id=([a-z0-9._-]+)", low_url)
+            if m1 and m2 and m1.group(1) == m2.group(1):
+                return True, f"App explicitamente vinculado nas URLs do sistema ({m1.group(1)})."
+        if ("apps.apple.com" in u_low or "itunes.apple.com" in u_low) and (
+            "apps.apple.com" in low_url or "itunes.apple.com" in low_url
+        ):
+            m1 = re.search(r"/id(\d{6,15})", u_low)
+            m2 = re.search(r"/id(\d{6,15})", low_url)
+            if m1 and m2 and m1.group(1) == m2.group(1):
+                return True, f"App explicitamente vinculado nas URLs do sistema (id{m1.group(1)})."
+
+    # 2. Otherwise, require STRICT match against system.name inside the APP TITLE ITSELF (never description!)
+    raw_name = (system.name or "").strip()
+    name_parts = [p.strip(" ()[]-") for p in re.split(r"[()–—|]+", raw_name) if p.strip(" ()[]-")]
+    if not name_parts:
+        return False, "Nome do sistema vazio."
+
+    # Clean store suffixes like " - Apps on Google Play" or " na App Store"
+    clean_title = re.sub(
+        r"\s*[-–|]\s*(?:apps?\s+on\s+google\s+play|google\s+play|na\s+app\s+store|app\s+store).*$",
+        "",
+        app_title or "",
+        flags=re.IGNORECASE,
+    ).strip()
+    norm_title = normalize_text(clean_title)
+    if not norm_title:
+        return False, "Título do aplicativo vazio."
+
+    matched_name_part = ""
+    for part in name_parts:
+        norm_part = normalize_text(part)
+        if len(norm_part) < 3:
+            continue
+        # Full phrase match in app title (e.g. "minha escola mg" or "simade" or "ded+")
+        if _contains_phrase(norm_title, part):
+            matched_name_part = part
+            break
+        # Also allow matching multi-word core without trailing state UF if state is verified below
+        words = norm_part.split()
+        if len(words) >= 3 and words[-1].upper() in BRAZIL_STATES:
+            core = " ".join(words[:-1])
+            if len(core) >= 8 and _contains_phrase(norm_title, core):
+                matched_name_part = core
+                break
+
+    if not matched_name_part:
+        return (
+            False,
+            f"O aplicativo '{clean_title}' não corresponde ao nome do sistema '{raw_name}' (não associar apps de outros sistemas).",
+        )
+
+    # 3. Geographic / state verification so an app from another Brazilian state is never linked
+    profile = build_system_profile_tokens(system)
+    target_uf = profile.get("state_uf", "")
+    target_state = profile.get("state_name", "")
+    target_muni = profile.get("municipality", "")
+    target_demonyms = profile.get("state_demonyms", [])
+
+    combined_raw = f"{clean_title} {app_context or ''}"
+    combined_norm = normalize_text(combined_raw)
+
+    if target_uf:
+        has_target_geo = (
+            _contains_phrase(combined_norm, target_uf)
+            or (bool(target_state) and _contains_phrase(combined_norm, target_state))
+            or (bool(target_muni) and _contains_phrase(combined_norm, target_muni))
+            or any(_contains_phrase(combined_norm, d) for d in target_demonyms)
+            or f".{target_uf.lower()}." in low_url
+            or f"_{target_uf.lower()}" in low_url
+        )
+        other_state = _detect_other_brazilian_state(combined_raw, combined_norm, low_url, target_uf)
+        if other_state and not has_target_geo:
+            return False, f"Aplicativo pertence a outro estado ({other_state}), diferente de {target_state or target_uf}."
+        # For short/single-word names, also require target state confirmation in title/developer/desc
+        if len(normalize_text(matched_name_part).split()) == 1 and not has_target_geo:
+            return (
+                False,
+                f"Aplicativo '{clean_title}' não confirma vinculação com {target_state or target_uf} (risco de homônimo).",
+            )
+
+    return True, f"Aplicativo '{clean_title}' confirmado para '{raw_name}'."
+
+
 def is_corrupted_search_snippet(title: str, content: str) -> bool:
     """
     Detect search-engine HTML scraping glitches (e.g. DDGS gluing 3-7 different results
@@ -663,6 +772,21 @@ def evaluate_mention_quality(
         ok_comment, comment_reason = evaluate_comment_relevance(system, content or title)
         if not ok_comment:
             return False, comment_reason
+
+    if platform == "app_store" and system is not None:
+        # Extract real app name if title follows our "Avaliação X★ na Google Play — <App Name>" format
+        app_label = title
+        m_store = re.search(r"(?:Google Play|Apple App Store)\s*[—–-]\s*(.+)$", title or "", flags=re.IGNORECASE)
+        if m_store:
+            app_label = m_store.group(1).strip()
+        ok_app, app_reason = is_app_title_matching_system(
+            app_title=app_label,
+            app_context=f"{title} {content}",
+            app_url=url,
+            system=system,
+        )
+        if not ok_app:
+            return False, app_reason
 
     if source_connector in {"open_web_social", "gemini_web"}:
         if is_corrupted_search_snippet(title, content):

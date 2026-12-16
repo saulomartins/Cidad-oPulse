@@ -253,6 +253,9 @@ export function SystemFormModal({ initial, onClose, onSave }: Props) {
                   placeholder={"https://meusistema.gov.br\nhttps://play.google.com/store/apps/..."}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Se o sistema tiver app oficial na Google Play ou Apple App Store, cole o link da loja aqui. Sistemas só web não terão reviews de outros apps vinculados.
+                </p>
               </div>
 
               <div>

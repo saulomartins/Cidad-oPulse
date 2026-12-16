@@ -12,9 +12,7 @@ import httpx
 
 from app.connectors.base import BaseConnector, CollectedMention
 from app.services.relevance import (
-    build_system_profile_tokens,
-    evaluate_mention_relevance,
-    normalize_text,
+    is_app_title_matching_system,
     strip_html,
 )
 
@@ -50,9 +48,10 @@ def _extract_store_ids_from_urls(system) -> tuple[list[str], list[str]]:
 
 
 async def _discover_apple_app_id(client: httpx.AsyncClient, system) -> tuple[str | None, str]:
-    """Safely auto-discover an Apple App Store ID via Apple's official free iTunes Search API."""
-    profile = build_system_profile_tokens(system)
-    candidates = profile.get("strong_phrases", [])[:2] or [system.name]
+    """Safely auto-discover an Apple App Store ID ONLY when the app's own title strictly matches system.name."""
+    raw_name = (system.name or "").strip()
+    name_parts = [p.strip(" ()[]-") for p in re.split(r"[()–—|]+", raw_name) if len(p.strip(" ()[]-")) >= 4]
+    candidates = name_parts[:2] or ([raw_name] if len(raw_name) >= 4 else [])
     for term in candidates:
         clean_term = term.strip()
         if len(clean_term) < 4:
@@ -65,22 +64,22 @@ async def _discover_apple_app_id(client: httpx.AsyncClient, system) -> tuple[str
             if resp.status_code != 200:
                 continue
             for app in resp.json().get("results", []):
-                track_name = str(app.get("trackName") or "")
-                seller = str(app.get("sellerName") or "")
+                track_name = str(app.get("trackName") or "").strip()
+                seller = str(app.get("sellerName") or "").strip()
                 desc = str(app.get("description") or "")[:500]
                 track_url = str(app.get("trackViewUrl") or "")
                 track_id = str(app.get("trackId") or "").strip()
-                if not track_id:
+                if not track_id or not track_name:
                     continue
-                is_rel, score, _ = evaluate_mention_relevance(
-                    system,
-                    title=f"{track_name} {seller}",
-                    content=desc,
-                    url=track_url,
+                ok_match, reason = is_app_title_matching_system(
+                    app_title=track_name,
+                    app_context=f"{seller} {desc}",
+                    app_url=track_url,
+                    system=system,
                 )
-                # Require strong relevance match to avoid picking unrelated apps
-                if is_rel and score >= 0.72:
-                    return track_id, track_name or system.name
+                if ok_match:
+                    logger.info("Apple App Store matched '%s' (%s) for %s: %s", track_name, track_id, system.name, reason)
+                    return track_id, track_name
         except Exception as exc:
             logger.warning("Apple App Store search failed (%s): %s", clean_term, exc)
     return None, ""
@@ -173,10 +172,11 @@ def _fetch_google_play_reviews_sync(
 
     pkg_targets: list[tuple[str, str]] = [(pkg, system.name) for pkg in explicit_pkg_ids]
 
-    # Auto-discover Android app package if not explicitly listed in system.urls
+    # Auto-discover Android app package ONLY when the app's own title strictly matches system.name
     if not pkg_targets:
-        profile = build_system_profile_tokens(system)
-        search_terms = profile.get("strong_phrases", [])[:2] or [system.name]
+        raw_name = (system.name or "").strip()
+        name_parts = [p.strip(" ()[]-") for p in re.split(r"[()–—|]+", raw_name) if len(p.strip(" ()[]-")) >= 4]
+        search_terms = name_parts[:2] or ([raw_name] if len(raw_name) >= 4 else [])
         for term in search_terms:
             if len(term.strip()) < 4:
                 continue
@@ -184,22 +184,21 @@ def _fetch_google_play_reviews_sync(
                 found = gp_search(term.strip(), n_hits=5, lang="pt", country="br") or []
                 for app in found:
                     pkg = str(app.get("appId") or "").strip()
-                    title = str(app.get("title") or "")
-                    dev = str(app.get("developer") or "")
+                    title = str(app.get("title") or "").strip()
+                    dev = str(app.get("developer") or "").strip()
                     desc = str(app.get("description") or "")[:500]
-                    if not pkg:
+                    if not pkg or not title:
                         continue
-                    is_rel, score, _ = evaluate_mention_relevance(
-                        system,
-                        title=f"{title} {dev}",
-                        content=desc,
-                        url=f"https://play.google.com/store/apps/details?id={pkg}",
+                    store_url = f"https://play.google.com/store/apps/details?id={pkg}"
+                    ok_match, reason = is_app_title_matching_system(
+                        app_title=title,
+                        app_context=f"{dev} {desc}",
+                        app_url=store_url,
+                        system=system,
                     )
-                    # Extra safety: app title or developer should strongly resemble system name/state
-                    norm_title = normalize_text(title)
-                    norm_name = normalize_text(system.name)
-                    if is_rel and (score >= 0.78 or norm_name in norm_title or norm_title in norm_name):
-                        pkg_targets.append((pkg, title or system.name))
+                    if ok_match:
+                        logger.info("Google Play matched '%s' (%s) for %s: %s", title, pkg, system.name, reason)
+                        pkg_targets.append((pkg, title))
                         break
                 if pkg_targets:
                     break

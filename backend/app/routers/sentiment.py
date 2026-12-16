@@ -271,6 +271,12 @@ def cleanup_irrelevant_mentions(
             removed += 1
 
     db.commit()
+    if removed > 0:
+        if system_id is not None:
+            for k in [key for key in list(_STAR_RATING_CACHE.keys()) if key[0] == system_id]:
+                _STAR_RATING_CACHE.pop(k, None)
+        else:
+            _STAR_RATING_CACHE.clear()
     return {
         "evaluated": len(mentions),
         "removed": removed,
