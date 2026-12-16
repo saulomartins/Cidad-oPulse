@@ -428,42 +428,79 @@ class OpenWebSocialConnector(BaseConnector):
     ) -> list[CollectedMention]:
         profile = build_system_profile_tokens(system)
         strong = profile["strong_phrases"][:2]
-        short = profile["short_identity"][:1]
+        short = profile["short_identity"][:2]
+        name_parts = profile.get("name_parts", [])
+        subject_display = profile.get("subject_display_words", [])
+        brand_variants = profile.get("brand_variants", [])
         identity_terms = strong or short or [system.name]
 
-        # Build concise identity clause e.g. ("Diário Escolar Digital" OR "DED+")
-        id_clause = (
-            f"({' OR '.join(f'\"{t}\"' for t in identity_terms[:2])})"
-            if len(identity_terms) > 1
-            else f'"{identity_terms[0]}"'
-        )
         geo_terms = profile.get("geo_terms", [])
+        geo_single = geo_terms[0] if geo_terms else ""
+        geo_uf = profile.get("state_uf", "")
         geo_anchor = ""
         if geo_terms:
             geo_parts = [f'"{g}"' if " " in g else g for g in geo_terms[:2]]
             geo_anchor = f" ({' OR '.join(geo_parts)})" if len(geo_parts) > 1 else f" {geo_parts[0]}"
 
-        primary_label = identity_terms[0]
-        # Avoid appending redundant geo_anchor if primary_label already includes state name/UF (e.g. "Minha Escola MG")
-        primary_low = primary_label.lower()
-        already_has_geo = any(g.lower() in primary_low for g in geo_terms if g)
-        effective_geo = "" if already_has_geo else geo_anchor
-        video_query = f"{primary_label} {geo_terms[0]}" if (geo_terms and not already_has_geo) else primary_label
+        is_compound_service = len(name_parts) >= 2 and len(subject_display) >= 2
+        if is_compound_service:
+            brand_label = name_parts[0]
+            subj_words = " ".join(subject_display[:3])
+            subj_pair = " ".join([subject_display[0], subject_display[-1]])
+            primary_label = f"{brand_label} {subj_pair}"
+            clean_natural = f'"{brand_label}" {subj_pair}'
+            alt_natural = f'"{brand_variants[0]}" {subj_pair}' if brand_variants else f"{brand_label} {subj_words}"
+            already_has_geo = any(g.lower() in primary_label.lower() for g in geo_terms if g)
+            geo_suffix = f" {geo_uf or geo_single}" if (geo_uf or geo_single) and not already_has_geo else ""
+            video_query = f"{brand_label} {subj_words}{geo_suffix}".strip()
 
-        queries: list[tuple[str, str, str]] = [
-            (f"site:instagram.com {id_clause}{effective_geo}", f"{primary_label} (Instagram)", "instagram"),
-            (f"site:facebook.com {id_clause}{effective_geo}", f"{primary_label} (Facebook)", "facebook"),
-            (f"site:youtube.com {id_clause}{effective_geo}", f"{primary_label} (YouTube)", "youtube"),
-            (f'"{primary_label}"{effective_geo} (youtube OR instagram OR facebook OR tiktok)', f"{primary_label} (Redes Sociais)", "web"),
-            (f"site:reclameaqui.com.br {id_clause}{effective_geo}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
-            (f"(site:x.com OR site:linkedin.com OR site:tiktok.com) {id_clause}{effective_geo}", f"{primary_label} (X/LinkedIn/TikTok)", "web"),
-            (f"{id_clause}{effective_geo} (reclamação OR erro OR lentidão OR avaliação OR opinião OR elogio)", f"{primary_label} (Opiniões Web)", "web"),
-        ]
+            queries: list[tuple[str, str, str]] = [
+                # Clean, simple Instagram queries (no heavy boolean parens; captures local portals like @portal_campo_belo!)
+                (f"site:instagram.com {clean_natural}", f"{primary_label} (Instagram)", "instagram"),
+                (f"site:instagram.com {alt_natural}", f"{primary_label} (Instagram)", "instagram"),
+                (f"site:instagram.com {subj_words}{geo_suffix}", f"{subj_words} (Instagram)", "instagram"),
+                (f"site:instagram.com/p/ {subj_pair}{geo_suffix}", f"{subj_pair} (Instagram Posts)", "instagram"),
+                (f"site:instagram.com/reel/ {subj_pair}{geo_suffix}", f"{subj_pair} (Instagram Reels)", "instagram"),
+                # Facebook, YouTube & Regional News / Web
+                (f"site:facebook.com {clean_natural}", f"{primary_label} (Facebook)", "facebook"),
+                (f"site:facebook.com {subj_words}{geo_suffix}", f"{subj_words} (Facebook)", "facebook"),
+                (f"site:youtube.com {clean_natural}{geo_suffix}", f"{primary_label} (YouTube)", "youtube"),
+                (f"{clean_natural}{geo_suffix}", f"{primary_label} (Matérias & Web)", "web"),
+                (f"{alt_natural}{geo_suffix}", f"{primary_label} (Matérias & Web)", "web"),
+                (f"{subj_words}{geo_suffix} (portal OR digital OR online OR detran OR cet)", f"{subj_words} (Notícias/Web)", "web"),
+                (f"site:reclameaqui.com.br {clean_natural}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
+                (f"(site:x.com OR site:linkedin.com OR site:tiktok.com) {subj_words}{geo_suffix}", f"{primary_label} (X/LinkedIn/TikTok)", "web"),
+            ]
+        else:
+            # Classic branded system (e.g. "DED+", "SIMADE", "Minha Escola MG")
+            id_clause = (
+                f"({' OR '.join(f'\"{t}\"' for t in identity_terms[:2])})"
+                if len(identity_terms) > 1
+                else f'"{identity_terms[0]}"'
+            )
+            primary_label = identity_terms[0]
+            primary_low = primary_label.lower()
+            already_has_geo = any(g.lower() in primary_low for g in geo_terms if g)
+            effective_geo = "" if already_has_geo else geo_anchor
+            geo_short = "" if already_has_geo else (f" {geo_uf or geo_single}" if (geo_uf or geo_single) else "")
+            video_query = f"{primary_label} {geo_terms[0]}" if (geo_terms and not already_has_geo) else primary_label
+
+            queries = [
+                (f'site:instagram.com "{primary_label}"{geo_short}', f"{primary_label} (Instagram)", "instagram"),
+                (f'site:instagram.com/p/ "{primary_label}"', f"{primary_label} (Instagram Posts)", "instagram"),
+                (f"site:instagram.com {id_clause}{effective_geo}", f"{primary_label} (Instagram)", "instagram"),
+                (f'site:facebook.com "{primary_label}"{geo_short}', f"{primary_label} (Facebook)", "facebook"),
+                (f"site:youtube.com {id_clause}{effective_geo}", f"{primary_label} (YouTube)", "youtube"),
+                (f'"{primary_label}"{effective_geo} (youtube OR instagram OR facebook OR tiktok)', f"{primary_label} (Redes Sociais)", "web"),
+                (f"site:reclameaqui.com.br {id_clause}{effective_geo}", f"{primary_label} (Reclame Aqui)", "reclame_aqui"),
+                (f"(site:x.com OR site:linkedin.com OR site:tiktok.com) {id_clause}{effective_geo}", f"{primary_label} (X/LinkedIn/TikTok)", "web"),
+                (f"{id_clause}{effective_geo} (reclamação OR erro OR lentidão OR avaliação OR opinião OR elogio)", f"{primary_label} (Opiniões Web)", "web"),
+            ]
 
         timelimit = _timelimit_from_days(lookback_days) if lookback_days <= 31 else None
         yt_rows, ddgs_rows = await asyncio.gather(
             _search_youtube_public(video_query, max_items=15),
-            asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 10),
+            asyncio.to_thread(_run_ddgs_queries_sync, queries, video_query, primary_label, timelimit, 12),
         )
         seen_all: set[str] = set()
         raw_rows: list[dict[str, Any]] = []

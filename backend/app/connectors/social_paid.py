@@ -10,8 +10,10 @@ import httpx
 
 from app.connectors.base import BaseConnector, CollectedMention, extract_search_terms
 from app.services.relevance import (
+    build_system_profile_tokens,
     evaluate_comment_relevance,
     evaluate_mention_relevance,
+    is_specific_social_permalink,
     normalize_text,
 )
 
@@ -97,12 +99,22 @@ def extract_clean_hashtags(system) -> list[str]:
             if 4 <= len(clean) <= 32 and clean not in generic_tags and clean not in tags:
                 tags.append(clean)
 
-    # 2. Fallback from primary brand terms if no explicit hashtags
+    # 2. Fallback from primary brand terms + natural variants (keep real, concise hashtags <= 22 chars)
     if not tags:
-        for term in extract_search_terms(system)[:3]:
+        profile = build_system_profile_tokens(system)
+        candidates = (
+            profile.get("name_parts", [])[:2]
+            + profile.get("brand_variants", [])[:1]
+            + extract_search_terms(system)[:3]
+        )
+        subj = profile.get("subject_tokens", [])
+        if len(subj) >= 2:
+            candidates.append(f"{subj[0]}de{subj[-1]}")
+            candidates.append(f"{subj[0]}{subj[-1]}")
+        for term in candidates:
             norm = normalize_text(term).replace("+", "mais")
             clean = re.sub(r"[^a-z0-9]", "", norm)
-            if 4 <= len(clean) <= 32 and clean not in tags:
+            if 4 <= len(clean) <= 24 and clean not in generic_tags and clean not in tags:
                 tags.append(clean)
 
     return tags[:4]
@@ -324,6 +336,70 @@ class ApifySocialConnector(BaseConnector):
                         logger.warning("Apify IG hashtag scraper returned %s: %s", resp.status_code, resp.text[:200])
                 except Exception as exc:
                     logger.warning("Apify hashtag scraper error: %s", exc)
+
+            # 2a. Automatic Instagram Post/Reel Discovery by System Name via Apify Google Search!
+            #     Finds public Instagram posts from ANY account (including regional news portals like @portal_campo_belo)
+            #     even when those handles are NOT manually registered in social_profiles_json.
+            profile = build_system_profile_tokens(system)
+            name_parts = profile.get("name_parts", [])
+            subj_words = profile.get("subject_display_words", [])
+            geo_uf = profile.get("state_uf", "")
+            geo_name = profile.get("state_name", "")
+            geo_bit = f" {geo_uf or geo_name}" if (geo_uf or geo_name) else ""
+
+            ig_discovery_queries: list[str] = []
+            if len(name_parts) >= 2 and len(subj_words) >= 2:
+                subj_pair = f"{subj_words[0]} {subj_words[-1]}"
+                ig_discovery_queries.append(f'site:instagram.com "{name_parts[0]}" {subj_pair}')
+                ig_discovery_queries.append(f"site:instagram.com {' '.join(subj_words[:3])}{geo_bit}")
+            else:
+                base_name = (name_parts[0] if name_parts else system.name).strip()
+                ig_discovery_queries.append(f'site:instagram.com "{base_name}"{geo_bit}')
+
+            discovered_ig_post_urls: list[str] = []
+            try:
+                g_resp = await client.post(
+                    "https://api.apify.com/v2/acts/apify~google-search-scraper/run-sync-get-dataset-items",
+                    params={"limit": 10},
+                    json={
+                        "queries": "\n".join(ig_discovery_queries[:2]),
+                        "resultsPerPage": 10,
+                        "maxPagesPerQuery": 1,
+                        "countryCode": "br",
+                        "languageCode": "pt",
+                    },
+                )
+                if g_resp.status_code in (200, 201) and isinstance(g_resp.json(), list):
+                    for page_res in g_resp.json():
+                        for org in page_res.get("organicResults") or []:
+                            link = str(org.get("url") or "").strip()
+                            if (
+                                link
+                                and "instagram.com" in link.lower()
+                                and is_specific_social_permalink(link, "instagram")
+                                and link not in discovered_ig_post_urls
+                            ):
+                                discovered_ig_post_urls.append(link)
+            except Exception as exc:
+                logger.info("Apify Google Instagram discovery skipped/failed: %s", exc)
+
+            if discovered_ig_post_urls:
+                try:
+                    d_resp = await client.post(
+                        "https://api.apify.com/v2/acts/apify~instagram-scraper/run-sync-get-dataset-items",
+                        params={"limit": 12},
+                        json={
+                            "directUrls": discovered_ig_post_urls[:10],
+                            "resultsType": "posts",
+                            "resultsLimit": 10,
+                            "addParentData": False,
+                        },
+                    )
+                    if d_resp.status_code in (200, 201) and isinstance(d_resp.json(), list):
+                        for post in d_resp.json():
+                            self._collect_ig_post_and_comments(post, system, system.name, mentions)
+                except Exception as exc:
+                    logger.warning("Apify discovered IG posts scrape error: %s", exc)
 
             # 2b. Pull comments automatically for top discovered relevant Instagram posts that lacked inline comments
             ig_posts_needing_comments = [

@@ -15,7 +15,7 @@ STOPWORDS_PT_EN = {
     "como", "onde", "quando", "porque", "porquê", "mais", "menos", "muito", "muita",
     "muitos", "muitas", "pouco", "todo", "toda", "todos", "todas", "outro", "outra",
     "este", "esta", "esse", "essa", "isso", "isto", "aquele", "aquela", "ele", "ela",
-    "eles", "elas", "nosso", "nossa", "seu", "sua", "seus", "suas", "foi", "ser",
+    "eles", "elas", "meu", "minha", "meus", "minhas", "nosso", "nossa", "seu", "sua", "seus", "suas", "foi", "ser",
     "sao", "são", "esta", "está", "estao", "estão", "tem", "têm", "ter", "pode",
     "permite", "permitem", "sistema", "sistemas", "plataforma", "portal", "aplicativo",
     "app", "site", "web", "online", "digital", "publico", "público", "publica", "pública",
@@ -118,11 +118,46 @@ def _split_compound_keyword(raw_kw: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+def _token_matches_stem(tok: str, text_tokens: set[str]) -> bool:
+    """Match an identity/subject token against normalized text tokens, allowing simple PT-BR singular/plural."""
+    t = normalize_text(tok).strip()
+    if not t or len(t) < 3:
+        return False
+    if t in text_tokens:
+        return True
+    if not t.endswith("s") and f"{t}s" in text_tokens:
+        return True
+    if t.endswith("s") and len(t) >= 5 and t[:-1] in text_tokens:
+        return True
+    if t.endswith("ao") and len(t) >= 5 and f"{t[:-2]}oes" in text_tokens:
+        return True
+    if t.endswith("oes") and len(t) >= 6 and f"{t[:-3]}ao" in text_tokens:
+        return True
+    return False
+
+
+def _generate_pt_phrase_variants(phrase: str) -> list[str]:
+    """Generate natural Portuguese preposition variants (e.g. 'Portal Cidadão' <-> 'Portal do Cidadão')."""
+    clean = (phrase or "").strip()
+    variants: list[str] = []
+    words = clean.split()
+    if len(words) == 2:
+        w0_norm = normalize_text(words[0])
+        w1_norm = normalize_text(words[1])
+        if w0_norm in {"portal", "central", "sistema", "diario", "guia"} and w1_norm not in {"do", "da", "de", "dos", "das"}:
+            variants.append(f"{words[0]} do {words[1]}")
+            variants.append(f"{words[0]} da {words[1]}")
+    elif len(words) == 3 and normalize_text(words[1]) in {"do", "da", "de"}:
+        variants.append(f"{words[0]} {words[2]}")
+    return variants
+
+
 def build_system_profile_tokens(system) -> dict[str, Any]:
     """
     Extract structured identity vs context signals from a MonitoredSystem:
     - strong_phrases: distinctive multi-word system names / explicit brand names (e.g. "diario escolar digital", "ded+")
     - short_identity: short or potentially ambiguous aliases (e.g. "ded mais", "ded ia")
+    - subject_tokens: distinctive domain words inside compound/descriptive system names (e.g. ["transferencia", "propriedade", "veiculo"])
     - product_domains: subdomains/hosts specific to the system (e.g. "dedmais.educacao.mg.gov.br")
     - org_domains: broader institutional hosts (e.g. "agenciaminas.mg.gov.br", "prodemge.gov.br")
     - context_tokens: domain/subject tokens from description, citizen_area, org & keywords (e.g. "educacao", "escolar", "professores", "minas", "prodemge", "see")
@@ -142,12 +177,40 @@ def build_system_profile_tokens(system) -> dict[str, Any]:
             if piece and piece not in expanded_keywords:
                 expanded_keywords.append(piece)
 
-    # Extract system name parts, e.g. "DED+ (Diário Escolar Digital" -> ["DED+", "Diário Escolar Digital"]
+    # Extract system name parts, e.g. "DED+ (Diário Escolar Digital)" or "Portal Cidadão – Transferência de Propriedade de Veículo"
     raw_name = (system.name or "").strip()
-    name_parts = [p.strip(" ()[]-") for p in re.split(r"[()–—|]+", raw_name) if p.strip(" ()[]-")]
+    name_parts = [
+        p.strip(" ()[]-")
+        for p in re.split(r"(?:[()–—|]+|\s+-\s+)", raw_name)
+        if p.strip(" ()[]-")
+    ]
 
     strong_phrases: list[str] = []
     short_identity: list[str] = []
+    brand_variants: list[str] = []
+
+    # Extract distinctive subject tokens from system.name (e.g. "transferencia", "propriedade", "veiculo")
+    state_uf_set = set(BRAZIL_STATES.keys())
+    subject_tokens: list[str] = []
+    subject_display_words: list[str] = []
+    for raw_w in re.findall(r"[A-Za-zÀ-ÿ0-9+]+", raw_name):
+        nw = normalize_text(raw_w)
+        if (
+            len(nw) >= 4
+            and nw not in STOPWORDS_PT_EN
+            and nw.upper() not in state_uf_set
+            and not nw.isdigit()
+            and nw not in subject_tokens
+        ):
+            subject_tokens.append(nw)
+            subject_display_words.append(raw_w)
+
+    def _is_generic_umbrella_phrase(norm_phrase: str) -> bool:
+        """Return True if every word in phrase is a generic portal/gov word (e.g. 'portal cidadao') AND the system has a specific subject."""
+        if not subject_tokens:
+            return False
+        p_words = [w for w in norm_phrase.split() if len(w) >= 2]
+        return bool(p_words) and all(w in STOPWORDS_PT_EN for w in p_words)
 
     def classify_identity(term: str, is_primary: bool = False):
         clean = term.strip()
@@ -157,6 +220,12 @@ def build_system_profile_tokens(system) -> dict[str, Any]:
         if not norm or len(norm) < 3:
             return
         words = norm.split()
+        # Umbrella portal names like "Portal Cidadão" on a specific-service system ("Portal Cidadão – Transferência de Veículo")
+        # must stay in short_identity so unrelated services on the same portal don't pollute this project.
+        if _is_generic_umbrella_phrase(norm):
+            if clean not in short_identity:
+                short_identity.append(clean)
+            return
         # Symbolic brand names like "DED+" or distinctive 3+ word / long phrases are strong
         has_special_brand = "+" in norm and len(norm) >= 4
         if has_special_brand or len(words) >= 3 or (len(words) == 2 and len(norm) >= 13 and is_primary):
@@ -166,14 +235,18 @@ def build_system_profile_tokens(system) -> dict[str, Any]:
             if clean not in short_identity:
                 short_identity.append(clean)
 
-    for np in name_parts:
+    for idx_np, np in enumerate(name_parts):
         classify_identity(np, is_primary=True)
+        # Add natural PT-BR preposition variants (e.g. "Portal Cidadão" -> "Portal do Cidadão")
+        for var in _generate_pt_phrase_variants(np):
+            if var not in brand_variants:
+                brand_variants.append(var)
+            classify_identity(var, is_primary=(idx_np == 0))
 
     # First few user keywords (non-hashtag or matching name tokens) are identity candidates
     name_tokens = {w for w in _tokenize_words(raw_name) if len(w) >= 3 and w not in STOPWORDS_PT_EN}
     for idx, kw in enumerate(expanded_keywords):
         clean_kw = kw.lstrip("#@").strip()
-        norm_kw = normalize_text(clean_kw)
         kw_words = set(_tokenize_words(clean_kw))
         overlaps_name = bool(kw_words & name_tokens)
         if idx < 6 or overlaps_name or "+" in clean_kw:
@@ -267,6 +340,10 @@ def build_system_profile_tokens(system) -> dict[str, Any]:
             query_anchors.append(tok)
 
     return {
+        "name_parts": name_parts,
+        "brand_variants": brand_variants,
+        "subject_tokens": subject_tokens,
+        "subject_display_words": subject_display_words,
         "strong_phrases": strong_phrases,
         "short_identity": short_identity,
         "product_domains": product_domains,
@@ -282,15 +359,17 @@ def build_system_profile_tokens(system) -> dict[str, Any]:
     }
 
 
-def build_contextual_search_queries(system, max_queries: int = 5) -> list[tuple[str, str]]:
+def build_contextual_search_queries(system, max_queries: int = 6) -> list[tuple[str, str]]:
     """
-    Build high-precision search queries as (query_string, matched_label) pairs.
-    Short/ambiguous terms AND state/municipal systems are automatically paired with
-    geographic and domain anchors so engines don't return unrelated news from other states.
+    Build high-precision, high-recall search queries as (query_string, matched_label) pairs.
+    Handles both short branded systems (e.g. 'DED+', 'SIMADE') and compound descriptive systems
+    (e.g. 'Portal Cidadão – Transferência de Propriedade de Veículo') without over-quoting.
     """
     profile = build_system_profile_tokens(system)
     anchors = profile["query_anchors"]
     geo_terms = profile.get("geo_terms", [])
+    name_parts = profile.get("name_parts", [])
+    subject_display = profile.get("subject_display_words", [])
 
     geo_clause = ""
     if geo_terms:
@@ -311,8 +390,36 @@ def build_contextual_search_queries(system, max_queries: int = 5) -> list[tuple[
             seen_q.add(key)
             queries.append((q, label))
 
+    # 0. Compound / descriptive system names (e.g. "Portal Cidadão – Transferência de Propriedade de Veículo"):
+    #    Prioritize natural unquoted combinations of brand + subject words so news & regional portals match!
+    if len(name_parts) >= 2 and len(subject_display) >= 2:
+        brand = name_parts[0]
+        subj_short = " ".join(subject_display[:3])
+        geo_single = geo_terms[0] if geo_terms else ""
+        # Natural query combining portal/brand + subject words (e.g. '"Portal Cidadão" Transferência Propriedade Veículo')
+        add_query(
+            f'"{brand}" {subj_short}' + (f" {geo_single}" if geo_single and geo_single.lower() not in brand.lower() else ""),
+            f"{brand} {subj_short}",
+        )
+        # Variant with PT-BR preposition if available (e.g. '"Portal do Cidadão" Transferência Veículo')
+        if profile.get("brand_variants"):
+            var0 = profile["brand_variants"][0]
+            subj_2 = " ".join([subject_display[0], subject_display[-1]]) if len(subject_display) >= 2 else subj_short
+            add_query(
+                f'"{var0}" {subj_2}' + (f" {geo_single}" if geo_single else ""),
+                f"{var0} {subj_2}",
+            )
+        # Natural subject-focused query with geo (catches news headlines like "Transferência de veículos online em MG")
+        add_query(
+            f"{subj_short}{geo_clause}" if geo_clause else f"{subj_short}{anchor_clause}",
+            subj_short,
+        )
+
     # 1. Strong phrases (e.g. "Diário Escolar Digital", "DED+") — pair with geo if state/municipality specified!
     for phrase in profile["strong_phrases"][:3]:
+        # Skip generic umbrella brand alone if we already built compound brand+subject queries above
+        if len(name_parts) >= 2 and len(subject_display) >= 2 and phrase == name_parts[0]:
+            continue
         quoted = f'"{phrase}"'
         if geo_clause:
             add_query(f"{quoted}{geo_clause}", phrase)
@@ -445,10 +552,37 @@ def evaluate_mention_relevance(
         score = min(0.98, 0.72 + geo_bonus + 0.05 * len(context_hits))
         return True, round(score, 2), f"Sigla/marca '{strong_hits[0]}' confirmada com contexto ({', '.join(context_hits[:3])})."
 
-    # Short/ambiguous alias (e.g., "DED Mais") requires exact match + at least 2 context hits (or 1 + target geo)
+    # Short/ambiguous alias (e.g., "DED Mais" or umbrella "Portal Cidadão") requires context confirmation.
+    # For compound service names (e.g., "Portal Cidadão – Transferência de Propriedade de Veículo"),
+    # require at least 1 subject word hit so generic portal news about unrelated services is excluded.
+    subject_tokens = profile.get("subject_tokens", [])
+    subject_hits = [t for t in subject_tokens if _token_matches_stem(t, text_tokens)]
     if short_hits and (len(context_hits) >= 2 or (mentions_target_geo and len(context_hits) >= 1)):
-        score = min(0.92, 0.60 + geo_bonus + 0.05 * len(context_hits))
-        return True, round(score, 2), f"Termo '{short_hits[0]}' confirmado com contexto ({', '.join(context_hits[:3])})."
+        non_umbrella_short = [
+            s for s in short_hits
+            if not all(w in STOPWORDS_PT_EN for w in normalize_text(s).split() if len(w) >= 2)
+        ]
+        if non_umbrella_short or not subject_tokens or len(subject_hits) >= 1:
+            score = min(0.92, 0.60 + geo_bonus + 0.05 * len(context_hits))
+            return True, round(score, 2), f"Termo '{short_hits[0]}' confirmado com contexto ({', '.join(context_hits[:3])})."
+
+    # 4b. Compound/descriptive system names (e.g. "Portal Cidadão – Transferência de Propriedade de Veículo"):
+    #     Allow flexible natural phrasing (e.g. "transferência de veículos pelo Portal do Cidadão" or "transferência digital de veículos em MG")
+    #     as long as >= 2 distinctive subject words from the system name match + brand/context/geo confirmation!
+    if len(subject_tokens) >= 2:
+        brand_hit = bool(strong_hits or short_hits) or any(
+            _contains_phrase(full_text, v) for v in profile.get("brand_variants", [])
+        )
+        digital_or_portal_signal = any(
+            w in text_tokens for w in ("portal", "cidadao", "digital", "online", "aplicativo", "app", "sistema", "detran", "cet", "gov", "mg")
+        )
+        if len(subject_hits) >= 2 and (brand_hit or mentions_target_geo or (len(context_hits) >= 1 and digital_or_portal_signal)):
+            score = min(0.95, 0.72 + geo_bonus + 0.05 * len(subject_hits) + 0.03 * len(context_hits))
+            return (
+                True,
+                round(score, 2),
+                f"Tema principal do sistema identificado ({', '.join(subject_hits[:3])}).",
+            )
 
     # Special case: explicit matched_keyword found literally + strong context (>= 3 distinct domain tokens)
     if matched_keyword and _contains_phrase(full_text, matched_keyword) and len(context_hits) >= 3:
@@ -920,17 +1054,39 @@ def evaluate_mention_quality(
         if platform in {"facebook", "instagram", "youtube", "x"} and not is_specific_social_permalink(url, platform):
             return False, f"Link genérico de perfil/grupo no {platform} (sem URL direta da publicação)."
 
-        # Facebook/Instagram pages often render unrelated recent/sidebar posts in search snippets.
-        # Require the monitored system identity to appear in the post TITLE or URL slug itself.
-        if platform in {"facebook", "instagram"} and system is not None:
+        # Facebook pages often render unrelated recent/sidebar posts in search snippets.
+        # Require the monitored system identity to appear in the Facebook post TITLE or URL slug itself.
+        # On Instagram, specific permalinks (/p/, /reel/) have random shortcodes and short author-only titles,
+        # so the system name/subject legitimately lives in the caption (content) as well.
+        if platform == "facebook" and system is not None:
             profile = build_system_profile_tokens(system)
-            id_terms = profile.get("strong_phrases", []) + profile.get("short_identity", [])
+            id_terms = profile.get("strong_phrases", []) + profile.get("short_identity", []) + profile.get("brand_variants", [])
             title_and_url = normalize_text(f"{title} {url.replace('-', ' ').replace('_', ' ')}")
-            has_id_in_title_or_url = any(_contains_phrase(title_and_url, term) for term in id_terms)
+            title_tokens = set(_tokenize_words(title_and_url))
+            subject_tokens = profile.get("subject_tokens", [])
+            has_subject_in_title = len(subject_tokens) >= 2 and sum(
+                1 for t in subject_tokens if _token_matches_stem(t, title_tokens)
+            ) >= 2
+            has_id_in_title_or_url = any(_contains_phrase(title_and_url, term) for term in id_terms) or has_subject_in_title
             if not has_id_in_title_or_url:
                 return (
                     False,
                     f"Trecho de busca no {platform} sem menção ao sistema no título/link (risco de vazamento de barra lateral/outro post).",
+                )
+        elif platform == "instagram" and system is not None:
+            profile = build_system_profile_tokens(system)
+            id_terms = profile.get("strong_phrases", []) + profile.get("short_identity", []) + profile.get("brand_variants", [])
+            full_ig = normalize_text(f"{title} {content} {url.replace('-', ' ').replace('_', ' ')}")
+            ig_tokens = set(_tokenize_words(full_ig))
+            subject_tokens = profile.get("subject_tokens", [])
+            has_subject = len(subject_tokens) >= 2 and sum(
+                1 for t in subject_tokens if _token_matches_stem(t, ig_tokens)
+            ) >= 2
+            has_id = any(_contains_phrase(full_ig, term) for term in id_terms)
+            if not (has_id or has_subject):
+                return (
+                    False,
+                    "Post do Instagram sem menção ao nome ou tema principal do sistema na legenda/título.",
                 )
 
     return True, "OK"

@@ -1271,6 +1271,96 @@ def test_official_app_store_isolation_and_public_store_review_block(client: Test
     assert client.delete(f"/api/systems/{sys_id}").status_code == 204
 
 
+def test_compound_service_name_and_instagram_portal_discovery():
+    from types import SimpleNamespace
+    from app.connectors.social_paid import extract_clean_hashtags
+    from app.services.relevance import (
+        build_contextual_search_queries,
+        evaluate_mention_quality,
+        evaluate_mention_relevance,
+    )
+
+    portal_veiculo = SimpleNamespace(
+        id=201,
+        name="Portal Cidadão – Transferência de Propriedade de Veículo",
+        description="Serviço digital do Governo de Minas Gerais (CET-MG / Prodemge) no Portal Cidadão para transferência de propriedade de veículos.",
+        urls_json='["https://cidadao.mg.gov.br/"]',
+        keywords_json="[]",
+        citizen_area="Trânsito e Mobilidade",
+        organization_type="Governo Estadual",
+        target_audience="Motoristas e proprietários de veículos",
+        state_uf="MG",
+        municipality="",
+    )
+
+    # 1. Contextual queries must combine brand + subject naturally (not just generic "Portal Cidadão" alone)
+    queries = build_contextual_search_queries(portal_veiculo, max_queries=6)
+    q_texts = [q for q, _ in queries]
+    assert any("Portal Cidadão" in q and "Transferência" in q for q in q_texts)
+    assert any("Portal do Cidadão" in q and "Veículo" in q for q in q_texts)
+
+    # 2. Real Instagram post from a local MG news portal (@portal_campo_belo) whose title has only the page name
+    #    and caption mentions "Portal do Cidadão" + "transferência de propriedade de veículos" MUST PASS!
+    ig_url = "https://www.instagram.com/portal_campo_belo/p/DExample12345/"
+    ig_title = "Portal Campo Belo (@portal_campo_belo) • Instagram photos and videos"
+    ig_caption = (
+        "Novidade para motoristas de Campo Belo e Minas Gerais! A transferência de propriedade de veículos "
+        "já pode ser iniciada de forma digital pelo Portal do Cidadão MG."
+    )
+    ok_q, q_reason = evaluate_mention_quality(
+        source_connector="open_web_social",
+        platform="instagram",
+        content_type="post",
+        title=ig_title,
+        content=ig_caption,
+        url=ig_url,
+        system=portal_veiculo,
+    )
+    assert ok_q is True, f"Instagram post should pass quality check: {q_reason}"
+
+    ok_rel, score, r_reason = evaluate_mention_relevance(
+        portal_veiculo,
+        title=ig_title,
+        content=ig_caption,
+        url=ig_url,
+    )
+    assert ok_rel is True, f"Instagram post should pass relevance check: {r_reason}"
+    assert score >= 0.72
+
+    # 3. Regional news with plural/natural phrasing ("transferência de veículos" + "Portal do Cidadão") MUST PASS
+    ok_news, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Transferência de veículos agora pode ser feita online pelo Portal do Cidadão em Minas",
+        content="Serviço digital da CET-MG facilita a compra e venda de automóveis sem burocracia.",
+        url="https://portalcampobelo.com.br/noticia/transferencia-veiculos-digital",
+    )
+    assert ok_news is True
+
+    # 4. Unrelated "Portal do Cidadão" news (vacinação/IPTU, no vehicle transfer) MUST BE REJECTED
+    ok_unrelated, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Portal do Cidadão abre agendamento para vacinação contra gripe em Minas Gerais",
+        content="Moradores podem agendar a dose anual da vacina pelo Portal Cidadão MG.",
+        url="https://agenciaminas.mg.gov.br/noticia/vacinacao-portal-cidadao",
+    )
+    assert ok_unrelated is False
+
+    # 5. Out-of-state vehicle transfer news (São Paulo) MUST BE REJECTED
+    ok_sp, _, _ = evaluate_mention_relevance(
+        portal_veiculo,
+        title="Transferência de propriedade de veículos pelo Portal do Cidadão em São Paulo",
+        content="Detran-SP libera serviço digital para motoristas paulistas.",
+        url="https://g1.globo.com/sp/sao-paulo/noticia/transferencia-veiculo-sp.ghtml",
+    )
+    assert ok_sp is False
+
+    # 6. Hashtags extracted for Apify must be clean & realistic (<= 24 chars)
+    tags = extract_clean_hashtags(portal_veiculo)
+    assert "portalcidadao" in tags
+    assert all(len(t) <= 24 for t in tags)
+
+
+
 
 
 

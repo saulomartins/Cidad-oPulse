@@ -35,6 +35,11 @@ class GoogleNewsRSSConnector(BaseConnector):
         if not queries:
             return []
 
+        # Also add a clean unquoted full-name query (strips dashes/parentheses) so articles with natural phrasing match
+        clean_full_name = " ".join(w for w in system.name.replace("–", " ").replace("—", " ").replace("-", " ").split() if len(w) >= 2)
+        if clean_full_name and all(q[0].lower() != clean_full_name.lower() for q in queries):
+            queries.append((clean_full_name, system.name))
+
         # Dedicated balanced thematic queries (both positive milestones AND friction/problems)
         primary_q, primary_lbl = queries[0]
         extra_queries = [
@@ -43,7 +48,7 @@ class GoogleNewsRSSConnector(BaseConnector):
                 f"{primary_lbl} (Críticas/Problemas)",
             ),
             (
-                f"{primary_q} (novidade OR atualização OR melhoria OR lançamento OR elogio OR inovação OR usuários)",
+                f"{primary_q} (novidade OR atualização OR melhoria OR lançamento OR elogio OR inovação OR usuários OR digital)",
                 f"{primary_lbl} (Novidades/Melhorias)",
             ),
         ]
