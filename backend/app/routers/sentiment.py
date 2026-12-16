@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_runtime_config
 from app.connectors.base import CollectedMention
-from app.connectors.open_web_social import _extract_youtube_video_id, fetch_youtube_public_comments
+from app.connectors.open_web_social import (
+    _extract_youtube_video_id,
+    fetch_youtube_public_comments,
+    fetch_youtube_video_description,
+)
 from app.connectors.social_paid import ApifySocialConnector
 from app.database import get_db
 from app.models import CitizenReview, Mention, MonitoredSystem
@@ -212,17 +216,38 @@ async def trigger_sentiment_scan(payload: ScanRequest, db: Session = Depends(get
 
 
 @router.post("/cleanup-irrelevant")
-def cleanup_irrelevant_mentions(
+async def cleanup_irrelevant_mentions(
     system_id: int | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """Re-evaluate saved mentions using the relevance filter and remove false positives."""
+    """Re-evaluate saved mentions (hydrating short YouTube descriptions to detect out-of-state DDDs/agencies) and remove false positives."""
     q = db.query(Mention)
     if system_id is not None:
         q = q.filter(Mention.system_id == system_id)
     mentions = q.all()
     all_systems = db.query(MonitoredSystem).all()
     systems_by_id = {s.id: s for s in all_systems}
+
+    # Hydrate full descriptions for existing YouTube videos that only saved a 1-line snippet,
+    # so out-of-state DDDs (e.g. DDD 15) or agencies (Detran-SP / Poupatempo) are detected and removed!
+    yt_short = [
+        m for m in mentions
+        if m.source_connector != "seed"
+        and m.platform == "youtube"
+        and (m.content_type or "mention") != "comment"
+        and m.url
+        and len(m.content or "") < 400
+    ]
+    if yt_short:
+        sem = asyncio.Semaphore(6)
+
+        async def _hydrate_db_yt(m: Mention) -> None:
+            async with sem:
+                full_desc = await fetch_youtube_video_description(m.url)
+                if full_desc and len(full_desc) > len(m.content or ""):
+                    m.content = full_desc[:2000]
+
+        await asyncio.gather(*(_hydrate_db_yt(m) for m in yt_short[:30]), return_exceptions=True)
 
     removed = 0
     cleaned_html = 0

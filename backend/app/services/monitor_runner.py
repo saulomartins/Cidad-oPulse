@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import get_runtime_config
 from app.connectors import get_connector_registry
 from app.connectors.base import CollectedMention
-from app.connectors.open_web_social import fetch_youtube_public_comments
+from app.connectors.open_web_social import fetch_youtube_public_comments, fetch_youtube_video_description
 from app.connectors.social_paid import ApifySocialConnector
 from app.models import JobRun, Mention, MonitoredSystem
 from app.services.awards_radar import run_awards_radar_for_system
@@ -53,6 +53,23 @@ async def ingest_collected_mentions(
     unique_new: list[CollectedMention] = []
     seen_local: set[str] = set()
     filtered_out = 0
+
+    # Hydrate full descriptions for any YouTube videos with short search snippets (e.g. from DDGS/Gemini)
+    # so out-of-state DDDs (e.g. DDD 15) or agencies (Detran-SP) hidden in the description are caught BEFORE saving!
+    yt_to_hydrate = [
+        it for it in collected
+        if it.platform == "youtube" and (it.content_type or "mention") != "comment" and it.url and len(it.content or "") < 350
+    ]
+    if yt_to_hydrate:
+        sem = asyncio.Semaphore(6)
+
+        async def _hyd(it: CollectedMention) -> None:
+            async with sem:
+                full_desc = await fetch_youtube_video_description(it.url)
+                if full_desc and len(full_desc) > len(it.content or ""):
+                    it.content = full_desc[:2000]
+
+        await asyncio.gather(*(_hyd(it) for it in yt_to_hydrate[:20]), return_exceptions=True)
 
     for item in collected:
         item.title = strip_html(item.title)

@@ -1398,6 +1398,54 @@ def test_compound_service_name_and_instagram_portal_discovery():
     assert "portalcidadao" in tags
     assert all(len(t) <= 24 for t in tags)
 
+    # 7. Brazilian DDD area code validation (e.g. "Chave PIX: 15 98835 6377" -> DDD 15 = SP -> REJECTED for MG!)
+    #    AND auto-inference of state_uf="MG" even when system.state_uf was left blank!
+    from app.services.relevance import extract_brazilian_ddd_states, infer_system_state_uf
+
+    ddds_sp = extract_brazilian_ddd_states("Colabore! Chave PIX: 15 98835 6377 — transferência de veículo online")
+    assert ("15", "SP") in ddds_sp
+
+    ddds_mg = extract_brazilian_ddd_states("Dúvidas pelo WhatsApp (31) 99999-1234 ou https://wa.me/5535998887777")
+    assert ("31", "MG") in ddds_mg
+    assert ("35", "MG") in ddds_mg
+
+    # Even if user forgot to set state_uf="MG", URL cidadao.mg.gov.br / description auto-infers "MG"!
+    portal_veiculo_blank_uf = SimpleNamespace(
+        id=202,
+        name="Portal Cidadão – Transferência de Propriedade de Veículo",
+        description="Serviço digital da CET-MG / Prodemge em Minas Gerais para transferência de propriedade de veículo.",
+        urls_json='["https://cidadao.mg.gov.br/"]',
+        keywords_json="[]",
+        citizen_area="Trânsito e Mobilidade",
+        organization_type="Governo Estadual",
+        target_audience="Motoristas",
+        state_uf="",
+        municipality="",
+    )
+    assert infer_system_state_uf(portal_veiculo_blank_uf) == "MG"
+
+    # Real failing video from user: "Um ERRO TERRÍVEL que muitos cometem na Transferência de Veiculo Online" (DDD 15 -> SP)
+    ok_ddd15, _, reason_ddd15 = evaluate_mention_relevance(
+        portal_veiculo_blank_uf,
+        title="Um ERRO TERRÍVEL que muitos cometem na Transferência de Veiculo Online",
+        content="Na venda de veiculo online pela carteira digital de transito... Chave PIX: 15 98835 6377",
+        url="https://www.youtube.com/watch?v=t5pU0wJYD1Q",
+        author="Instante Volante",
+    )
+    assert ok_ddd15 is False
+    assert "DDD 15" in reason_ddd15 or "São Paulo" in reason_ddd15
+
+    # Real failing video #2: Detran-SP / Poupatempo in full description MUST be rejected!
+    ok_poupatempo, _, reason_poupa = evaluate_mention_relevance(
+        portal_veiculo_blank_uf,
+        title="COMO FAZER TRANSFERÊNCIA DE VEÍCULO PELO APP CNH DIGITAL?",
+        content="NOVA TRANSFERÊNCIA DIGITAL DE VEÍCULOS DO DETRAN-SP. Não precisa agendar no Poupatempo.",
+        url="https://www.youtube.com/watch?v=XBA2Pav6yGE",
+        author="PC DICAS",
+    )
+    assert ok_poupatempo is False
+    assert "São Paulo" in reason_poupa
+
 
 def test_youtube_comments_parent_title_context_and_direct_url_extraction(client: TestClient, monkeypatch):
     from datetime import datetime, timezone

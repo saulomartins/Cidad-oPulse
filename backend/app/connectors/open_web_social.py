@@ -49,23 +49,53 @@ def _parse_relative_pt_date(label: str) -> datetime:
     return now
 
 
+async def fetch_youtube_video_description(
+    video_url: str,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """Fetch the full public description (shortDescription) of a YouTube video so state/DDD signals are never missed."""
+    vid = _extract_youtube_video_id(video_url)
+    if not vid:
+        return ""
+    watch_url = f"https://www.youtube.com/watch?v={vid}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9",
+    }
+    try:
+        if client is not None:
+            resp = await client.get(watch_url)
+        else:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as owned:
+                resp = await owned.get(watch_url)
+        if resp.status_code != 200:
+            return ""
+        m = re.search(r'"shortDescription":"((?:\\.|[^"\\])*)"', resp.text)
+        if not m:
+            return ""
+        desc = json.loads(f'"{m.group(1)}"')
+        return strip_html(str(desc or ""))[:2000]
+    except Exception:
+        return ""
+
+
 async def _search_youtube_public(query: str, max_items: int = 8) -> list[dict[str, Any]]:
     """
     Fetch clean, direct YouTube video results from YouTube's public search page
-    (no API key required, no search-engine snippet corruption).
+    and hydrate their full descriptions so geographic/DDD validation inspects the real description.
     """
     if not query:
         return []
     results: list[dict[str, Any]] = []
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept-Language": "pt-BR,pt;q=0.9",
+        }
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
             resp = await client.get(
                 "https://www.youtube.com/results",
                 params={"search_query": query},
-                headers={
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "Accept-Language": "pt-BR,pt;q=0.9",
-                },
             )
             if resp.status_code != 200:
                 return []
@@ -110,7 +140,21 @@ async def _search_youtube_public(query: str, max_items: int = 8) -> list[dict[st
                         }
                     )
                     if len(results) >= max_items:
-                        return results
+                        break
+                if len(results) >= max_items:
+                    break
+
+            # Hydrate full descriptions in parallel (catches out-of-state DDDs like DDD 15 or Detran-SP hidden beyond the 1-line snippet!)
+            if results:
+                sem = asyncio.Semaphore(6)
+
+                async def _hydrate(row: dict[str, Any]) -> None:
+                    async with sem:
+                        full_desc = await fetch_youtube_video_description(row["url"], client=client)
+                        if full_desc and len(full_desc) > len(row["body"]):
+                            row["body"] = full_desc
+
+                await asyncio.gather(*(_hydrate(r) for r in results), return_exceptions=True)
     except Exception as exc:
         logger.warning("Direct YouTube public search failed (%s): %s", query[:80], exc)
     return results

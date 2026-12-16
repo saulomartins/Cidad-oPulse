@@ -107,6 +107,138 @@ MAJOR_CITIES_BY_STATE: dict[str, list[str]] = {
     "RR": ["boa vista"],
 }
 
+# Official ANATEL Brazilian DDD area codes mapped to state UF
+BRAZIL_DDD_TO_STATE: dict[str, str] = {
+    # SP
+    "11": "SP", "12": "SP", "13": "SP", "14": "SP", "15": "SP", "16": "SP", "17": "SP", "18": "SP", "19": "SP",
+    # RJ / ES
+    "21": "RJ", "22": "RJ", "24": "RJ", "27": "ES", "28": "ES",
+    # MG (Minas Gerais ONLY: 31, 32, 33, 34, 35, 37, 38)
+    "31": "MG", "32": "MG", "33": "MG", "34": "MG", "35": "MG", "37": "MG", "38": "MG",
+    # PR / SC / RS
+    "41": "PR", "42": "PR", "43": "PR", "44": "PR", "45": "PR", "46": "PR",
+    "47": "SC", "48": "SC", "49": "SC",
+    "51": "RS", "53": "RS", "54": "RS", "55": "RS",
+    # Centro-Oeste / Norte
+    "61": "DF", "62": "GO", "63": "TO", "64": "GO", "65": "MT", "66": "MT", "67": "MS", "68": "AC", "69": "RO",
+    # Nordeste
+    "71": "BA", "73": "BA", "74": "BA", "75": "BA", "77": "BA", "79": "SE",
+    "81": "PE", "82": "AL", "83": "PB", "84": "RN", "85": "CE", "86": "PI", "87": "PE", "88": "CE", "89": "PI",
+    # Norte / MA
+    "91": "PA", "92": "AM", "93": "PA", "94": "PA", "95": "RR", "96": "AP", "97": "AM", "98": "MA", "99": "MA",
+}
+
+# State-exclusive citizen service center brands (instantly identify a specific state)
+OTHER_STATE_SERVICE_BRANDS: dict[str, list[str]] = {
+    "SP": ["poupatempo"],
+    "GO": ["vapt vupt"],
+    "RS": ["tudo facil"],
+    "PE": ["expresso cidadao"],
+    "DF": ["na hora df"],
+    "BA": ["sac digital ba", "sac bahia"],
+}
+
+
+def extract_brazilian_ddd_states(raw_text: str, norm_url: str = "") -> list[tuple[str, str]]:
+    """Extract (ddd, state_uf) pairs from Brazilian phone/WhatsApp/PIX-phone/DDD patterns in text or URLs."""
+    text = strip_html(raw_text or "")
+    combined = f"{text} {norm_url or ''}"
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def _add(ddd: str) -> None:
+        uf = BRAZIL_DDD_TO_STATE.get(ddd)
+        if uf and ddd not in seen:
+            seen.add(ddd)
+            found.append((ddd, uf))
+
+    # 1. Explicit "DDD 15" / "DDD: 15" / "DDD (15)"
+    for m in re.finditer(r"\bddd\s*[:=-]?\s*\(?(\d{2})\)?(?!\d)", combined, flags=re.IGNORECASE):
+        _add(m.group(1))
+
+    # 2. WhatsApp / tel links: wa.me/5515988356377, phone=55159..., +55 15 9...
+    for m in re.finditer(
+        r"(?:(?:wa\.me/|phone=)(?:\+?55)?|\+55[\s.-]?)\(?(\d{2})\)?[\s.-]?9?\d{4}[\s.-]?\d{4}\b",
+        combined,
+        flags=re.IGNORECASE,
+    ):
+        _add(m.group(1))
+
+    # 3. Parenthesized DDD + 8/9-digit Brazilian phone: (15) 98835-6377 or (15) 3222-1234
+    for m in re.finditer(r"\((\d{2})\)\s*(?:9\s*\d{4}|\d{4})[\s.-]?\d{4}\b", text):
+        _add(m.group(1))
+
+    # 4. Bare Brazilian mobile phone (e.g. "Chave PIX: 15 98835 6377", "15 98835-6377", "15-99999-8888")
+    #    Require the 9-digit Brazilian mobile pattern (starts with 9 + 4 digits + 4 digits) so dates/codes never false-trigger!
+    for m in re.finditer(r"(?<![0-9.])(\d{2})[\s.-]+9\d{3,4}[\s.-]?\d{4}(?![0-9])", text):
+        _add(m.group(1))
+
+    # 5. Unspaced 11-digit mobile number explicitly labeled with PIX / WhatsApp / Tel / Fone / Contato
+    for m in re.finditer(
+        r"(?:pix|whatsapp|whats|zap|tel(?:efone)?|fone|celular|contato)\s*[:=-]?\s*(?:\+?55\s*)?\(?(\d{2})\)?[\s.-]?9\d{8}\b",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        _add(m.group(1))
+
+    return found
+
+
+def infer_system_state_uf(system) -> str:
+    """Resolve explicit system.state_uf OR auto-infer a single Brazilian state UF from URLs (.mg.gov.br),
+    system name, description, or keywords (so geographic protection works even if state_uf was left blank!)."""
+    raw_state = (getattr(system, "state_uf", "") or "").strip()
+    if raw_state:
+        uf, _, _ = resolve_state_info(raw_state)
+        if uf:
+            return uf
+
+    # 1. Check .XX.gov.br domains in urls_json
+    try:
+        urls = json.loads(getattr(system, "urls_json", "[]") or "[]")
+    except json.JSONDecodeError:
+        urls = []
+    for u in urls:
+        m = re.search(r"\.([a-z]{2})\.gov\.br\b", str(u).lower())
+        if m and m.group(1).upper() in BRAZIL_STATES:
+            return m.group(1).upper()
+
+    # 2. Check explicit state signals in name + description + keywords
+    try:
+        kws = json.loads(getattr(system, "keywords_json", "[]") or "[]")
+    except json.JSONDecodeError:
+        kws = []
+    blob_raw = " ".join([
+        str(getattr(system, "name", "") or ""),
+        str(getattr(system, "description", "") or ""),
+        " ".join(str(k) for k in kws),
+    ])
+    blob_norm = normalize_text(blob_raw)
+    matched_ufs: list[str] = []
+    for uf, info in BRAZIL_STATES.items():
+        uf_low = uf.lower()
+        hit = False
+        if uf == "PA":
+            if re.search(r"(?<![a-zà-ÿ])pará(?![a-zà-ÿ])", blob_raw.lower()):
+                hit = True
+        elif _contains_phrase(blob_norm, info["name"]):
+            hit = True
+        if not hit and re.search(
+            rf"(?<![a-z0-9])(?:detran|cet|see|seduc|sefaz|seplag|governo|gov|estado|portal|cidadao)[-_/\s]?{uf_low}(?![a-z0-9])",
+            blob_norm,
+        ):
+            hit = True
+        if not hit and uf == "MG" and any(_contains_phrase(blob_norm, a) for a in ("prodemge", "mg app", "mg cidadao", "governo de minas")):
+            hit = True
+        if hit and uf not in matched_ufs:
+            matched_ufs.append(uf)
+
+    # Only auto-infer when exactly ONE Brazilian state is unambiguously referenced
+    if len(matched_ufs) == 1:
+        return matched_ufs[0]
+    return ""
+
+
 # Institutional agencies, official apps & major local press anchors per state
 STATE_INSTITUTIONAL_ANCHORS: dict[str, list[str]] = {
     "MG": [
@@ -329,8 +461,9 @@ def build_system_profile_tokens(system) -> dict[str, Any]:
             if host not in org_domains:
                 org_domains.append(host)
 
-    # Geographic scope (State UF + full name + Municipality)
-    raw_state = getattr(system, "state_uf", "") or ""
+    # Geographic scope (explicit state_uf OR auto-inferred from .mg.gov.br / description / keywords!)
+    inferred_uf = infer_system_state_uf(system)
+    raw_state = (getattr(system, "state_uf", "") or "").strip() or inferred_uf
     raw_muni = (getattr(system, "municipality", "") or "").strip()
     state_uf, state_name, state_demonyms = resolve_state_info(raw_state)
 
@@ -551,6 +684,10 @@ def _mentions_target_state(
         comp = re.sub(r"[^a-z0-9]", "", city)
         if len(comp) >= 6 and comp in compact_url_author:
             return True
+    # Brazilian DDD area code matching target state (e.g., DDD 31..38 -> MG)
+    for _ddd, ddd_uf in extract_brazilian_ddd_states(hay, norm_url):
+        if ddd_uf == target_uf:
+            return True
     return False
 
 
@@ -562,13 +699,27 @@ def _detect_other_brazilian_state(
     norm_author: str = "",
 ) -> str | None:
     """If the system belongs to a specific Brazilian state, detect explicit mentions of a DIFFERENT state
-    (full state name, demonyms, agency-UF pairs like Detran-SP / Detran-PR, state URLs, handles, or major cities)."""
+    (full state name, demonyms, agency-UF pairs like Detran-SP / Detran-PR, Brazilian DDD area codes like DDD 15,
+    state-exclusive service brands like Poupatempo, state URLs, handles, or major cities)."""
     if not target_uf or target_uf not in BRAZIL_STATES:
         return None
     raw_combined = strip_html(f"{raw_text} {norm_author}")
     raw_lower = raw_combined.lower()
     hay = f"{norm_text} {norm_author}".strip()
     compact_url_author = re.sub(r"[^a-z0-9]", "", f"{norm_url} {norm_author}")
+
+    # 0. Check Brazilian phone / WhatsApp / PIX / DDD area codes (e.g. "Chave PIX: 15 98835 6377" -> DDD 15 = São Paulo!)
+    for ddd, ddd_uf in extract_brazilian_ddd_states(raw_combined, norm_url):
+        if ddd_uf != target_uf and ddd_uf in BRAZIL_STATES:
+            return f"{BRAZIL_STATES[ddd_uf]['name']} (DDD {ddd})"
+
+    # 0b. State-exclusive citizen service brands (e.g. Poupatempo -> São Paulo, Vapt Vupt -> Goiás)
+    for brand_uf, brand_list in OTHER_STATE_SERVICE_BRANDS.items():
+        if brand_uf == target_uf:
+            continue
+        for bname in brand_list:
+            if _contains_phrase(hay, bname):
+                return f"{BRAZIL_STATES[brand_uf]['name']} ({bname})"
 
     for uf, info in BRAZIL_STATES.items():
         if uf == target_uf:
